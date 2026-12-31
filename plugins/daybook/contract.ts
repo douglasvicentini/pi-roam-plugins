@@ -126,3 +126,78 @@ export const DayOf = daybookPlugin.remote("day", {
 		write: method(obj({ id: Id, text: Text }), nul()),
 	},
 });
+
+export const Pull = obj({
+	host: str({ max: 253 }),
+	repo: str({ max: 200 }),
+	number: int({ min: 1 }),
+	url: str({ max: 2000 }),
+	title: str({ max: TEXT_MAX }),
+	isDraft: bool(),
+	/** When it last changed, as GitHub says it (ISO 8601). */
+	updatedAt: str({ max: 40 }),
+	checks: oneOf("failing", "running", "passing", "none"),
+	review: oneOf("approved", "changes", "waiting", "none"),
+});
+
+/** An open pull request: the person's own, or one asking for their review. */
+export type Pull = Static<typeof Pull>;
+
+const HostPulls = obj({
+	host: str({ max: 253 }),
+	read: union([
+		obj({ kind: oneOf("loading") }),
+		obj({ kind: oneOf("failed"), error: str({ max: TEXT_MAX }) }),
+		obj({ kind: oneOf("ready"), at: EpochMs, mine: arr(Pull), asked: arr(Pull) }),
+	]),
+});
+
+/** What one GitHub host said (see `HostPulls`). */
+export type HostPulls = Static<typeof HostPulls>;
+
+/**
+ * What GitHub says waits on the caller, from `gh` on the server's machine: for its owner only, since `gh` is
+ * signed in as them. `failed` when `gh` itself can't run.
+ */
+export const PullsRead = union([
+	obj({ kind: oneOf("loading") }),
+	obj({ kind: oneOf("notOwner") }),
+	obj({ kind: oneOf("failed"), error: str({ max: TEXT_MAX }) }),
+	obj({ kind: oneOf("hosts"), hosts: arr(HostPulls, { max: 20 }) }),
+]);
+
+/** What GitHub says waits on the caller (see `PullsRead`). */
+export type PullsRead = Static<typeof PullsRead>;
+
+export const Pulls = daybookPlugin.remote("pulls", {
+	version: 1,
+	params: {},
+	hostAddress: () => Server(),
+	admission: obj({ person: PersonId }),
+	state: { pulls: whileFollowed(PullsRead) },
+	methods: {
+		/** Asks every host again. */
+		refresh: method(obj({}), nul()),
+	},
+});
+
+/** Where follow-ups come from, in the order the Day shows them. */
+export const FollowUpGroup = oneOf("github", "sessions", "inbox", "desk");
+
+/** Where follow-ups come from (see `FollowUpGroup`). */
+export type FollowUpGroup = Static<typeof FollowUpGroup>;
+
+export const FollowUp = obj({
+	/** Unique among the follow-ups: the goal made of it takes it as its id. */
+	key: Id,
+	group: FollowUpGroup,
+	title: Text,
+	/** One line on its state: "Yours · checks failing", "Failed yesterday 15:10". */
+	detail: str({ max: TEXT_MAX }),
+	/** How much it asks for today: a higher one comes first. */
+	weight: int({ min: 0, max: 100 }),
+	source: Source,
+});
+
+/** Something that waits on the person, which can become a goal. */
+export type FollowUp = Static<typeof FollowUp>;

@@ -27,3 +27,10 @@ function everyMinute(changed: () => void): () => void {
 		clearInterval(timer);
 	};
 }
+
+/** When the Day of `date` starts, where the person is. */
+export function dayStart(date: string, startsAt: number): number {
+	const [year = 0, month = 1, day = 1] = date.split("-").map(Number);
+
+	return new Date(year, month - 1, day, 0, startsAt).getTime();
+}

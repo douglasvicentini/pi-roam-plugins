@@ -12,9 +12,11 @@ import {
 	Menu,
 	MoreHorizIcon,
 	NotAvailable,
+	OpenInNewIcon,
 	plugin,
 	SheetFrame,
 	useAction,
+	useLinks,
 	useMessages,
 	useNarrowViewport,
 	usePageSlot,
@@ -22,10 +24,12 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { type ModalRouteProps, useOverlayCommandScope } from "@earendil-works/pi-roam/v1/web/kit";
 import { type ReactNode, useState } from "react";
-import { type Day, GOALS_MAX, type Goal, type NewGoal } from "../contract.ts";
+import { type Day, GOALS_MAX, type Goal, type NewGoal, type Source } from "../contract.ts";
 import { messages } from "../messages.ts";
 import { daybookPlugin } from "../plugin.ts";
 import { useDesk, useToday } from "./day-here.ts";
+import { useFollowUps } from "./follow-ups.ts";
+import { NotPicked } from "./not-picked.tsx";
 import styles from "./today.module.css";
 
 const page = plugin(daybookPlugin.name);
@@ -102,7 +106,22 @@ function Body(): ReactNode {
 
 function Ready({ day, send }: { readonly day: Day; readonly send: Send }): ReactNode {
 	const { t } = useMessages(messages);
+	const gathered = useFollowUps();
+	const [swapping, setSwapping] = useState<{ readonly goal: NewGoal; readonly end: (added: boolean) => void }>();
+	const adding = useAction();
 	const done = day.goals.filter(({ state }) => state.kind === "done").length;
+	const isFull = day.goals.length >= GOALS_MAX;
+
+	/** Adds `goal`, or on a full Day once the person picked one to swap out for it; answers whether it was added. */
+	const offer = async (goal: NewGoal): Promise<boolean> => {
+		if (isFull) {
+			return new Promise((end) => {
+				setSwapping({ goal, end });
+			});
+		}
+
+		return (await adding.run(async (context) => send.add({ goal, swapOut: null }, context))).kind === "done";
+	};
 
 	return (
 		<div className={styles["page"]} data-today="">
@@ -117,8 +136,26 @@ function Ready({ day, send }: { readonly day: Day; readonly send: Send }): React
 						<GoalRow goal={goal} key={goal.id} send={send} />
 					))}
 				</ul>
-				<WriteGoal goals={day.goals} send={send} />
+				{swapping === undefined ? (
+					<WriteGoal error={adding.error} isAdding={adding.pending} offer={offer} />
+				) : (
+					<Swap
+						goal={swapping.goal}
+						goals={day.goals}
+						onEnd={(added) => {
+							setSwapping(undefined);
+							swapping.end(added);
+						}}
+						send={send}
+					/>
+				)}
 			</section>
+			<NotPicked
+				gathered={gathered}
+				isOpen={!isFull}
+				pick={({ key, title, detail, source }) => void offer({ id: key, text: title, why: detail, source })}
+				picked={new Set(day.goals.map(({ id }) => id))}
+			/>
 			<Journal day={day} send={send} />
 		</div>
 	);
@@ -185,6 +222,7 @@ function GoalRow({ goal, send }: { readonly goal: Goal; readonly send: Send }): 
 					</form>
 				)}
 				{why === "" ? null : <small>{why}</small>}
+				{goal.source === null ? null : <SourceLink source={goal.source} />}
 				<ErrorLine text={acting.error} />
 			</div>
 			<Menu.Root popup={menu}>
@@ -227,53 +265,28 @@ function GoalRow({ goal, send }: { readonly goal: Goal; readonly send: Send }): 
 	);
 }
 
-function WriteGoal({ goals, send }: { readonly goals: readonly Goal[]; readonly send: Send }): ReactNode {
+interface WriteGoalProps {
+	readonly offer: (goal: NewGoal) => Promise<boolean>;
+	readonly isAdding: boolean;
+	readonly error: string | undefined;
+}
+
+function WriteGoal({ offer, isAdding, error }: WriteGoalProps): ReactNode {
 	const { t } = useMessages(messages);
 	const [text, setText] = usePageSlot(GoalDraft);
-	const [swapping, setSwapping] = useState<NewGoal | undefined>(undefined);
-	const adding = useAction();
 	const isBlank = text.trim() === "";
-
-	const add = async (goal: NewGoal) => {
-		const done = await adding.run(async (context) => send.add({ goal, swapOut: null }, context));
-
-		if (done.kind === "done") {
-			setText("");
-		}
-	};
-
-	if (swapping !== undefined) {
-		return (
-			<Swap
-				goal={swapping}
-				goals={goals}
-				onEnd={(added) => {
-					setSwapping(undefined);
-
-					if (added) {
-						setText("");
-					}
-				}}
-				send={send}
-			/>
-		);
-	}
 
 	return (
 		<form
 			onSubmit={(event) => {
 				event.preventDefault();
 
-				if (isBlank) {
-					return;
-				}
-
-				const goal = { id: uuidv7(), text: text.trim(), why: "", source: null };
-
-				if (goals.length >= GOALS_MAX) {
-					setSwapping(goal);
-				} else {
-					void add(goal);
+				if (!isBlank) {
+					void offer({ id: uuidv7(), text: text.trim(), why: "", source: null }).then((added) => {
+						if (added) {
+							setText("");
+						}
+					});
 				}
 			}}
 		>
@@ -288,16 +301,11 @@ function WriteGoal({ goals, send }: { readonly goals: readonly Goal[]; readonly 
 					placeholder={t("writeGoal")}
 					value={text}
 				/>
-				<IconButton
-					aria-label={t("addGoal")}
-					disabled={isBlank || adding.pending}
-					hierarchy="tertiary"
-					type="submit"
-				>
+				<IconButton aria-label={t("addGoal")} disabled={isBlank || isAdding} hierarchy="tertiary" type="submit">
 					<AddIcon />
 				</IconButton>
 			</div>
-			<ErrorLine text={adding.error} />
+			<ErrorLine text={error} />
 		</form>
 	);
 }
@@ -445,4 +453,29 @@ function Journal({ day, send }: { readonly day: Day; readonly send: Send }): Rea
 			</form>
 		</section>
 	);
+}
+
+/** Where a goal came from, as a link: a pull request opens on GitHub, a session here. */
+function SourceLink({ source }: { readonly source: Source }): ReactNode {
+	const { t } = useMessages(messages);
+	const links = useLinks();
+
+	switch (source.kind) {
+		case "pr":
+			return (
+				<a className={styles["source"]} href={source.url} rel="noreferrer" target="_blank">
+					<OpenInNewIcon />
+					{t("openPull")}
+				</a>
+			);
+		case "session":
+			return (
+				<a className={styles["source"]} href={links.href({ kind: "workspace", workspace: source.session })}>
+					<OpenInNewIcon />
+					{t("openSession", source.name)}
+				</a>
+			);
+		default:
+			return null;
+	}
 }
