@@ -1,9 +1,12 @@
 // Today as a person meets it: goals of their own, ticked done, and a fourth only by swapping an open one out.
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { BACKGROUND_CONTEXT } from "@earendil-works/pi-roam/v1";
 import { type ComponentPage, componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import type { ModalRouteProps } from "@earendil-works/pi-roam/v1/web/kit";
 import { waitFor } from "@testing-library/dom";
+import { DayOf, DEFAULT_SETTINGS } from "../contract.ts";
+import { dateAt } from "../src/dates.ts";
 import { TodayPage } from "../src/today-page.tsx";
 
 function goals(): string[] {
@@ -40,4 +43,30 @@ it("ticks a goal done, and takes a fourth only for one swapped out", async () =>
 		assert.deepEqual(goals(), ["Review registrations #343", "Review checkout #1490", "Finish the mockups"]);
 	});
 	assert.equal(page.screen.queryByRole("radio", { name: "Review checkout #1490" }), null);
+});
+
+it("starts the day with the draft's goals, less those left out", async () => {
+	const page = await componentPage();
+	const date = dateAt(new Date(), DEFAULT_SETTINGS.dayStartsAt);
+	const drafted = ["Get billing #925 green", "Review checkout #1490", "Ask Sam about staging"].map((text, n) => ({
+		id: `g${String(n)}`,
+		text,
+		why: `Why ${text}`,
+		source: null,
+	}));
+	await page.host.root(async (ctx) => {
+		const day = await ctx.get(DayOf, { date });
+		await day.startDraft({ again: false }, ctx);
+		await day.putDraft({ goals: drafted }, ctx);
+	}, BACKGROUND_CONTEXT);
+	page.render(<TodayPage {...({ close: () => undefined } as ModalRouteProps)} />);
+
+	await page.screen.findByText("Why Review checkout #1490");
+	await page.user.click(await page.screen.findByRole("button", { name: "Leave out Review checkout #1490" }));
+	await page.user.click(await page.screen.findByRole("button", { name: "Start the day" }));
+
+	await waitFor(() => {
+		assert.deepEqual(goals(), ["Get billing #925 green", "Ask Sam about staging"]);
+	});
+	assert.equal(document.querySelector("[data-draft]"), null);
 });

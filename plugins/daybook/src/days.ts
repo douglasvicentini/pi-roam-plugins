@@ -22,9 +22,10 @@ import {
 	queries,
 	query,
 	str,
+	type Tx,
 	union,
 } from "@earendil-works/pi-roam/v1";
-import { type Day, DayDate, DayOf, GOALS_MAX, Goal, JournalLine, NewGoal } from "../contract.ts";
+import { type Day, DayDate, DayOf, DRAFT_MS, Draft, GOALS_MAX, Goal, JournalLine, NewGoal } from "../contract.ts";
 import { daybookPlugin } from "../plugin.ts";
 
 const Key = { person: PersonId, date: DayDate };
@@ -39,6 +40,7 @@ const Rows = daybookPlugin.table("days", {
 		...Columns,
 		goals: json(arr(Goal), { version: 1 }),
 		journal: json(arr(JournalLine), { version: 1 }),
+		draft: json(union([Draft, nul()]), { version: 1 }),
 		title: str(),
 		closedAt: opt(EpochMs),
 	},
@@ -50,7 +52,14 @@ const DayStore = daybookPlugin.local("day-store", {
 	params: {},
 	members: {
 		rows: queries(
-			obj({ date: DayDate, goals: arr(Goal), journal: arr(JournalLine), title: str(), closedAt: opt(EpochMs) }),
+			obj({
+				date: DayDate,
+				goals: arr(Goal),
+				journal: arr(JournalLine),
+				draft: union([Draft, nul()]),
+				title: str(),
+				closedAt: opt(EpochMs),
+			}),
 			{ of: obj(Key) },
 		),
 		add: method(obj({ ...Key, goal: NewGoal, swapOut: union([Id, nul()]) })),
@@ -58,6 +67,9 @@ const DayStore = daybookPlugin.local("day-store", {
 		tick: method(obj({ ...Key, id: Id, done: bool() })),
 		remove: method(obj({ ...Key, id: Id })),
 		write: method(obj({ ...Key, id: Id, text: Text })),
+		startDraft: method(obj({ ...Key, again: bool() }), bool()),
+		putDraft: method(obj({ ...Key, put: union([obj({ goals: arr(NewGoal) }), obj({ error: Text })]) })),
+		takeDraft: method(obj({ ...Key, ids: arr(Id) })),
 	},
 });
 
@@ -70,18 +82,22 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 		const of = ({ person, date }: { person: PersonId; date: string }) =>
 			query(Rows).where((row) => and(eq(row.person, person), eq(row.date, date)));
 
+		type At = { person: PersonId; date: string };
+
+		const read = async (tx: Tx, { person, date }: At): Promise<Changed> => {
+			const row = await tx.get(rows, { person, date });
+
+			return row === undefined ? empty() : { ...row, closedAt: row.closedAt ?? null };
+		};
+
+		const put = (tx: Tx, { person, date }: At, { closedAt, ...day }: Changed): void => {
+			tx.put(rows, { person, date, ...day, ...(closedAt === null ? {} : { closedAt }) });
+		};
+
 		/** Changes the Day of `person` on `date` as `change` says, from an empty one when it has none yet. */
-		const update = async (
-			{ person, date }: { person: PersonId; date: string },
-			change: (day: Changed) => Changed,
-			ctx: Context,
-		): Promise<null> =>
+		const update = async (at: At, change: (day: Changed) => Changed, ctx: Context): Promise<null> =>
 			self.tx(async (tx) => {
-				const row = await tx.get(rows, { person, date });
-				const { closedAt, ...day } = change(
-					row === undefined ? empty() : { ...row, closedAt: row.closedAt ?? null },
-				);
-				tx.put(rows, { person, date, ...day, ...(closedAt === null ? {} : { closedAt }) });
+				put(tx, at, change(await read(tx, at)));
 
 				return null;
 			}, ctx);
@@ -112,6 +128,58 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 							: { ...day, journal: [...day.journal, { id, at: epochNow(), text }] },
 					ctx,
 				),
+			startDraft: async ({ again, ...key }, ctx) =>
+				self.tx(async (tx) => {
+					const day = await read(tx, key);
+					const now = epochNow();
+					const isWriting = day.draft?.kind === "drafting" && now - day.draft.at < DRAFT_MS;
+
+					if (isWriting || !(again || day.draft === null)) {
+						return false;
+					}
+
+					put(tx, key, { ...day, draft: { kind: "drafting", at: now } });
+
+					return true;
+				}, ctx),
+			putDraft: async ({ put: came, ...key }, ctx) =>
+				update(
+					key,
+					(day) => {
+						if (day.draft?.kind !== "drafting") {
+							return day;
+						}
+
+						const at = epochNow();
+
+						return {
+							...day,
+							draft:
+								"goals" in came
+									? { kind: "ready", at, goals: came.goals }
+									: { kind: "failed", at, error: came.error },
+						};
+					},
+					ctx,
+				),
+			takeDraft: async ({ ids, ...key }, ctx) =>
+				update(
+					key,
+					(day) => {
+						if (day.draft?.kind !== "ready") {
+							return day;
+						}
+
+						const taken = day.draft.goals.filter(
+							({ id }) => ids.includes(id) && !day.goals.some((g) => g.id === id),
+						);
+						const room = Math.max(0, GOALS_MAX - day.goals.length);
+						const goals = [...day.goals, ...taken.slice(0, room).map((goal) => ({ ...goal, state: OPEN }))];
+
+						return { ...day, goals, draft: { kind: "taken", at: epochNow() } };
+					},
+					ctx,
+				),
 		};
 	});
 
@@ -132,6 +200,9 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 				tick: async ({ id, done }, ctx) => store.tick({ ...key, id, done }, ctx),
 				remove: async ({ id }, ctx) => store.remove({ ...key, id }, ctx),
 				write: async ({ id, text }, ctx) => store.write({ ...key, id, text }, ctx),
+				startDraft: async ({ again }, ctx) => store.startDraft({ ...key, again }, ctx),
+				putDraft: async (put, ctx) => store.putDraft({ ...key, put }, ctx),
+				takeDraft: async ({ ids }, ctx) => store.takeDraft({ ...key, ids }, ctx),
 			};
 		},
 		{
@@ -141,8 +212,10 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 	);
 }
 
+const OPEN = { kind: "open" } as const;
+
 function empty(): Changed {
-	return { goals: [], journal: [], title: "", closedAt: null };
+	return { goals: [], journal: [], draft: null, title: "", closedAt: null };
 }
 
 /** `goals` with `goal` added, taking out `swapOut` for it when they are full. */
@@ -161,7 +234,7 @@ function added(goals: readonly Goal[], goal: NewGoal, swapOut: string | null): G
 		throw invalid("args", "a done goal stays on its day");
 	}
 
-	const fresh: Goal = { ...goal, state: { kind: "open" } };
+	const fresh: Goal = { ...goal, state: OPEN };
 
 	if (out !== undefined) {
 		return goals.map((g) => (g === out ? fresh : g));

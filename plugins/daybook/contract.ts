@@ -11,6 +11,7 @@ import {
 	oneOf,
 	PersonId,
 	Server,
+	Session,
 	SessionId,
 	type Static,
 	str,
@@ -72,9 +73,25 @@ export const JournalLine = obj({ id: Id, at: EpochMs, text: Text });
 /** One line of a Day's journal. */
 export type JournalLine = Static<typeof JournalLine>;
 
+/**
+ * The goals the model drafted for the Day from what waited on the person: `drafting` while it writes (from `at`), then
+ * `ready` to take or leave, `failed` with why, or `taken` once the person started the day with them.
+ */
+export const Draft = union([
+	obj({ kind: oneOf("drafting"), at: EpochMs }),
+	obj({ kind: oneOf("ready"), at: EpochMs, goals: arr(obj(NewGoalFields), { max: GOALS_MAX }) }),
+	obj({ kind: oneOf("failed"), at: EpochMs, error: str({ max: TEXT_MAX }) }),
+	obj({ kind: oneOf("taken"), at: EpochMs }),
+]);
+
+/** The model's draft of a Day's goals (see `Draft`). */
+export type Draft = Static<typeof Draft>;
+
 export const Day = obj({
 	date: DayDate,
 	goals: arr(Goal, { max: GOALS_MAX }),
+	/** `null` until the first open of the Day asks for one. */
+	draft: union([Draft, nul()]),
 	journal: arr(JournalLine, { max: 500 }),
 	/** The name the model gave the day when it closed; `""` before. */
 	title: str({ max: 200 }),
@@ -124,6 +141,29 @@ export const DayOf = daybookPlugin.remote("day", {
 		remove: method(obj({ id: Id }), nul()),
 		/** Adds a line to the journal; the same `id` again changes nothing. */
 		write: method(obj({ id: Id, text: Text }), nul()),
+		/**
+		 * Starts the Day's draft; answers whether the caller is to write it. Only once a Day unless `again`, and never
+		 * while one is written, unless that one has taken too long to still come.
+		 */
+		startDraft: method(obj({ again: bool() }), bool()),
+		/** What came of the draft the caller started. */
+		putDraft: method(union([obj({ goals: arr(NewGoal, { max: GOALS_MAX }) }), obj({ error: Text })]), nul()),
+		/** Starts the day with the draft's goals `ids`, as many as fit beside the goals the Day already has. */
+		takeDraft: method(obj({ ids: arr(Id, { max: GOALS_MAX }) }), nul()),
+	},
+});
+
+/** How long a draft may take before another can start: one left by a page that closed doesn't hold the Day. */
+export const DRAFT_MS = 3 * 60_000;
+
+/** The caller's own Daybook session, where the model writes for their Days; made the first time it is asked for. */
+export const DaybookSession = daybookPlugin.remote("daybook-session", {
+	version: 1,
+	params: {},
+	hostAddress: () => Server(),
+	admission: obj({ person: PersonId }),
+	methods: {
+		ensure: method(obj({}), SessionId),
 	},
 });
 
@@ -201,3 +241,25 @@ export const FollowUp = obj({
 
 /** Something that waits on the person, which can become a goal. */
 export type FollowUp = Static<typeof FollowUp>;
+
+/** A goal the model drafted: of the follow-up `key`, in its own words, with why it matters today. */
+export const Drafted = obj({ key: Id, text: Text, why: str({ max: TEXT_MAX }) });
+
+/** A goal the model drafted (see `Drafted`). */
+export type Drafted = Static<typeof Drafted>;
+
+/** What a session's model writes for a Day, in the person's Daybook session. */
+export const Drafter = daybookPlugin.remote("drafter", {
+	version: 1,
+	params: { session: SessionId },
+	hostAddress: ({ session }) => Session({ session }),
+	admission: obj({}),
+	methods: {
+		/** At most three goals for `date` from `followUps`, the heaviest need first. */
+		draft: method(
+			obj({ date: DayDate, followUps: arr(FollowUp, { max: 80 }) }),
+			union([obj({ goals: arr(Drafted, { max: GOALS_MAX }) }), obj({ error: Text })]),
+		),
+	},
+	ticks: { send: { gives: ["draft"] } },
+});

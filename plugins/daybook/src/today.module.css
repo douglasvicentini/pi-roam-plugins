@@ -384,3 +384,42 @@
 		transition: none;
 	}
 }
+
+.number {
+	display: grid;
+	flex: none;
+	box-sizing: border-box;
+	inline-size: 24px;
+	block-size: 24px;
+	place-items: center;
+	border: 1.5px solid var(--semantic-color-border-secondary);
+	border-radius: 50%;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.skeleton {
+	display: block;
+	inline-size: 70%;
+	block-size: 0.8em;
+	margin-block: 4px;
+	border-radius: 4px;
+	background: var(--semantic-color-border-secondary);
+	animation: pulse 1.4s ease-in-out infinite;
+}
+
+.skeleton.short {
+	inline-size: 45%;
+}
+
+@keyframes pulse {
+	50% {
+		opacity: 50%;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.skeleton {
+		animation: none;
+	}
+}

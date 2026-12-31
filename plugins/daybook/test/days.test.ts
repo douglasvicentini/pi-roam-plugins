@@ -63,6 +63,26 @@ it("is its person's own, a Day per date", async () => {
 	assert.deepEqual(await goals(ana), ["billing"]);
 });
 
+it("drafts a Day once on its first open, and again only when asked", async () => {
+	assert.equal(await as(ana, async (day, ctx) => day.startDraft({ again: false }, ctx)), true);
+	// Another page opening the same Day meanwhile, and after the draft came, drafts nothing.
+	assert.equal(await as(ana, async (day, ctx) => day.startDraft({ again: false }, ctx)), false);
+	const goals = ["billing", "review", "sam"].map((id) => ({ id, text: id, why: `why ${id}`, source: null }));
+	await as(ana, async (day, ctx) => day.putDraft({ goals }, ctx));
+	assert.equal(await as(ana, async (day, ctx) => day.startDraft({ again: false }, ctx)), false);
+
+	await add(ana, "mine", "other");
+	await as(ana, async (day, ctx) => day.takeDraft({ ids: ["billing", "sam"] }, ctx));
+	const read = await as(ana, async ({ day }, ctx) => until(day, () => true, ctx));
+	assert.deepEqual(
+		read.goals.map(({ id }) => id),
+		["mine", "other", "billing"],
+	);
+	assert.equal(read.draft?.kind, "taken");
+
+	assert.equal(await as(ana, async (day, ctx) => day.startDraft({ again: true }, ctx)), true);
+});
+
 async function as<T>(
 	who: PagePerson,
 	act: (day: Awaited<ReturnType<typeof held>>, ctx: Ctx) => Promise<T>,

@@ -14,6 +14,7 @@ import {
 	NotAvailable,
 	OpenInNewIcon,
 	plugin,
+	RefreshIcon,
 	SheetFrame,
 	useAction,
 	useLinks,
@@ -24,11 +25,12 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { type ModalRouteProps, useOverlayCommandScope } from "@earendil-works/pi-roam/v1/web/kit";
 import { type ReactNode, useState } from "react";
-import { type Day, GOALS_MAX, type Goal, type NewGoal, type Source } from "../contract.ts";
+import { type Day, type Draft, GOALS_MAX, type Goal, type NewGoal, type Source } from "../contract.ts";
 import { messages } from "../messages.ts";
 import { daybookPlugin } from "../plugin.ts";
 import { useDesk, useToday } from "./day-here.ts";
 import { useFollowUps } from "./follow-ups.ts";
+import { useMorningDraft } from "./morning.ts";
 import { NotPicked } from "./not-picked.tsx";
 import styles from "./today.module.css";
 
@@ -41,7 +43,7 @@ export const TodayModalRoute = page.modalRoute("today");
 const GoalDraft = page.pageSlot<string>("goal-draft", { initial: "" });
 const LineDraft = page.pageSlot<string>("line-draft", { initial: "" });
 
-type Send = Extract<ReturnType<typeof useToday>, { kind: "ready" }>["held"]["plain"];
+export type Send = Extract<ReturnType<typeof useToday>, { kind: "ready" }>["held"]["plain"];
 
 /** Today. */
 export function TodayPage({ close }: ModalRouteProps): ReactNode {
@@ -107,6 +109,7 @@ function Body(): ReactNode {
 function Ready({ day, send }: { readonly day: Day; readonly send: Send }): ReactNode {
 	const { t } = useMessages(messages);
 	const gathered = useFollowUps();
+	const draftAgain = useMorningDraft(day, send, gathered);
 	const [swapping, setSwapping] = useState<{ readonly goal: NewGoal; readonly end: (added: boolean) => void }>();
 	const adding = useAction();
 	const done = day.goals.filter(({ state }) => state.kind === "done").length;
@@ -125,12 +128,17 @@ function Ready({ day, send }: { readonly day: Day; readonly send: Send }): React
 
 	return (
 		<div className={styles["page"]} data-today="">
+			{day.draft === null || day.draft.kind === "taken" ? null : (
+				<DraftSection again={draftAgain} draft={day.draft} hasGoals={day.goals.length > 0} send={send} />
+			)}
 			<section aria-label={t("goals")} className={styles["section"]}>
 				<div className={styles["sectionHead"]}>
 					<h3>{t("goals")}</h3>
 					{day.goals.length === 0 ? null : <small>{t("goalsDone", done, day.goals.length)}</small>}
 				</div>
-				{day.goals.length === 0 ? <p className={styles["empty"]}>{t("noGoals")}</p> : null}
+				{day.goals.length === 0 && day.draft?.kind !== "drafting" ? (
+					<p className={styles["empty"]}>{t("noGoals")}</p>
+				) : null}
 				<ul className={styles["list"]}>
 					{day.goals.map((goal) => (
 						<GoalRow goal={goal} key={goal.id} send={send} />
@@ -154,10 +162,117 @@ function Ready({ day, send }: { readonly day: Day; readonly send: Send }): React
 				gathered={gathered}
 				isOpen={!isFull}
 				pick={({ key, title, detail, source }) => void offer({ id: key, text: title, why: detail, source })}
-				picked={new Set(day.goals.map(({ id }) => id))}
+				picked={
+					new Set([
+						...day.goals.map(({ id }) => id),
+						...(day.draft?.kind === "ready" ? day.draft.goals.map(({ id }) => id) : []),
+					])
+				}
 			/>
 			<Journal day={day} send={send} />
 		</div>
+	);
+}
+
+interface DraftProps {
+	readonly draft: Exclude<Draft, { kind: "taken" }>;
+	readonly hasGoals: boolean;
+	readonly send: Send;
+	readonly again: () => void;
+}
+
+/** The model's draft of today's goals: being written, ready to take, or failed. */
+function DraftSection({ draft, hasGoals, send, again }: DraftProps): ReactNode {
+	const { t } = useMessages(messages);
+	const taking = useAction();
+	const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
+
+	if (draft.kind === "drafting") {
+		return (
+			<section aria-label={t("draft")} className={styles["section"]} data-draft="drafting">
+				<div className={styles["sectionHead"]}>
+					<h3>{t("drafting")}</h3>
+				</div>
+				{[1, 2, 3].map((n) => (
+					<div className={styles["goal"]} key={n}>
+						<span className={styles["number"]}>{n}</span>
+						<div className={styles["said"]}>
+							<span className={styles["skeleton"]} />
+							<span className={`${styles["skeleton"] ?? ""} ${styles["short"] ?? ""}`} />
+						</div>
+					</div>
+				))}
+			</section>
+		);
+	}
+
+	if (draft.kind === "failed") {
+		return (
+			<section aria-label={t("draft")} className={styles["section"]} data-draft="failed">
+				<div className={styles["sectionHead"]}>
+					<h3>{t("draftFor")}</h3>
+				</div>
+				<ErrorLine text={t("draftFailed", draft.error)} />
+				<div className={styles["acts"]}>
+					<Button hierarchy="secondary" iconStart={<RefreshIcon />} onClick={again}>
+						{t("draftAgain")}
+					</Button>
+				</div>
+			</section>
+		);
+	}
+
+	const goals = draft.goals.filter(({ id }) => !left.has(id));
+
+	if (draft.goals.length === 0) {
+		return hasGoals ? null : <p className={styles["empty"]}>{t("nothingWaits")}</p>;
+	}
+
+	return (
+		<section aria-label={t("draft")} className={styles["section"]} data-draft="ready">
+			<div className={styles["sectionHead"]}>
+				<h3>{t("draftFor")}</h3>
+				<small>{t("draftCount", goals.length)}</small>
+			</div>
+			<ul className={styles["list"]}>
+				{goals.map((goal, index) => (
+					<li className={styles["goal"]} data-draft-goal={goal.id} key={goal.id}>
+						<span className={styles["number"]}>{index + 1}</span>
+						<div className={styles["said"]}>
+							<p className={styles["what"]}>{goal.text}</p>
+							{goal.why === "" ? null : <small>{goal.why}</small>}
+							{goal.source === null ? null : <SourceLink source={goal.source} />}
+						</div>
+						<IconButton
+							aria-label={t("leaveOut", goal.text.slice(0, 80))}
+							density="compact"
+							hierarchy="tertiary"
+							onClick={() => {
+								setLeft(new Set([...left, goal.id]));
+							}}
+						>
+							<CloseIcon />
+						</IconButton>
+					</li>
+				))}
+			</ul>
+			<ErrorLine text={taking.error} />
+			<div className={styles["acts"]}>
+				<Button
+					data-start-day=""
+					hierarchy="primary"
+					onClick={() =>
+						void taking.run(async (context) => send.takeDraft({ ids: goals.map(({ id }) => id) }, context))
+					}
+					pending={taking.pending}
+				>
+					{t("startDay")}
+				</Button>
+				<Button hierarchy="tertiary" iconStart={<RefreshIcon />} onClick={again}>
+					{t("draftAgain")}
+				</Button>
+			</div>
+		</section>
 	);
 }
 
