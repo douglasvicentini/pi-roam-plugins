@@ -1,0 +1,329 @@
+/*
+ * The document view: a bar over the editor and the panel beside it (the outline, the comment threads, the history).
+ * Elanor's tokens only.
+ */
+
+.view {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-block-size: 0;
+	min-inline-size: 0;
+	block-size: 100%;
+}
+
+.bar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.spacer {
+	flex: 1;
+}
+
+.quiet {
+	--semantic-color-background-fill-ghost-hover: var(--semantic-color-background-fill-ghost-neutral-hover);
+	--semantic-color-background-fill-ghost-active: var(--semantic-color-background-fill-ghost-neutral-active);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.quiet[aria-pressed="true"] {
+	color: var(--semantic-color-text-primary);
+	background-color: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+
+@media (width < 48rem) {
+	.quiet {
+		min-block-size: var(--semantic-dimension-size-large);
+	}
+}
+
+.body {
+	display: flex;
+	flex: 1;
+	gap: var(--semantic-dimension-space-gap-medium);
+	min-block-size: 0;
+}
+
+.editor {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-inline-size: 0;
+	min-block-size: 0;
+}
+
+.editor[hidden] {
+	display: none;
+}
+
+/* The editor fills what the view leaves below the bar, scrolling in it. */
+.source {
+	flex: 1;
+	min-block-size: 50dvh;
+}
+
+.panel {
+	display: flex;
+	flex-direction: column;
+	flex: 0 0 22rem;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-block-size: 0;
+	overflow-y: auto;
+	padding-inline-start: var(--semantic-dimension-space-padding-small);
+	border-inline-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+}
+
+.body[data-narrow] .panel {
+	flex: 1;
+	padding-inline-start: 0;
+	border-inline-start: none;
+	padding-block-end: var(--safe-area-inset-bottom, 0);
+}
+
+.faded {
+	color: var(--semantic-color-text-secondary);
+}
+
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+/* The outline */
+
+.outline {
+	display: flex;
+	flex-direction: column;
+}
+
+.heading {
+	all: unset;
+	box-sizing: border-box;
+	padding-block: var(--semantic-dimension-space-padding-x-small);
+	padding-inline-end: var(--semantic-dimension-space-padding-small);
+	border-radius: var(--semantic-dimension-radius-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	cursor: pointer;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.heading[data-level="1"] {
+	padding-inline-start: var(--semantic-dimension-space-padding-x-small);
+	color: var(--semantic-color-text-primary);
+}
+.heading[data-level="2"] {
+	padding-inline-start: calc(var(--semantic-dimension-space-padding-small) * 1.5);
+}
+.heading[data-level="3"] {
+	padding-inline-start: calc(var(--semantic-dimension-space-padding-small) * 2.5);
+}
+.heading[data-level="4"],
+.heading[data-level="5"],
+.heading[data-level="6"] {
+	padding-inline-start: calc(var(--semantic-dimension-space-padding-small) * 3.5);
+}
+
+.heading[aria-current] {
+	color: var(--semantic-color-text-primary);
+	background-color: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+
+@media (hover: hover) {
+	.heading:hover {
+		background-color: var(--semantic-color-background-fill-ghost-neutral-hover);
+	}
+}
+
+.heading:focus-visible {
+	outline: var(--semantic-dimension-border-width-medium) solid var(--semantic-color-border-focus, currentColor);
+}
+
+/* Comment threads */
+
+.threads {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.card {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding: var(--semantic-dimension-space-padding-small);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+}
+
+.card[data-active] {
+	border-color: var(--semantic-color-border-warning);
+}
+
+.card[data-resolved] {
+	opacity: 0.75;
+}
+
+.quoteButton {
+	all: unset;
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	cursor: pointer;
+}
+
+.quote {
+	padding-inline-start: var(--semantic-dimension-space-padding-small);
+	border-inline-start: var(--semantic-dimension-border-width-medium) solid var(--semantic-color-border-warning);
+	color: var(--semantic-color-text-secondary);
+	white-space: pre-wrap;
+}
+
+.comments {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.comment {
+	display: flex;
+	flex-direction: column;
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.author {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	font: var(--semantic-typography-ui-label);
+	color: var(--semantic-color-text-secondary);
+}
+
+.commentText {
+	white-space: pre-wrap;
+}
+
+.badge {
+	padding-inline: var(--semantic-dimension-space-padding-x-small);
+	border-radius: var(--semantic-dimension-radius-small);
+	background-color: var(--semantic-color-background-fill-ghost-warning-hover);
+	color: var(--semantic-color-text-warning);
+}
+
+.sendRow {
+	position: sticky;
+	inset-block-end: 0;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+	padding-block: var(--semantic-dimension-space-padding-small);
+	background-color: var(--semantic-color-background-canvas);
+}
+
+/* History */
+
+.history {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.revisions {
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	max-block-size: 40dvh;
+	overflow-y: auto;
+}
+
+/* A revision: who made it over what and when, each one line, cut with an ellipsis. */
+.revision {
+	all: unset;
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	inline-size: 100%;
+	gap: 2px;
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	border-radius: var(--semantic-dimension-radius-small);
+	cursor: pointer;
+}
+
+.revision > * {
+	max-inline-size: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.revisions li[data-active] .revision {
+	background-color: var(--semantic-color-background-fill-ghost-neutral-active);
+}
+
+@media (hover: hover) {
+	.revision:hover {
+		background-color: var(--semantic-color-background-fill-ghost-neutral-hover);
+	}
+}
+
+.diffPane {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.diff {
+	margin: 0;
+	padding: var(--semantic-dimension-space-padding-small);
+	overflow-x: auto;
+	border-radius: var(--semantic-dimension-radius-small);
+	background-color: var(--semantic-color-background-fill-ghost-neutral-hover);
+	font-family: var(--semantic-font-family-code);
+	font-size: var(--semantic-typography-code-primary-font-size);
+	line-height: var(--semantic-typography-code-primary-line-height);
+	white-space: pre-wrap;
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.added {
+	display: block;
+	background-color: var(--semantic-color-background-fill-ghost-positive-hover);
+	color: var(--semantic-color-text-positive);
+}
+
+.removed {
+	display: block;
+	background-color: var(--semantic-color-background-fill-ghost-negative-hover);
+	color: var(--semantic-color-text-negative);
+	text-decoration: line-through;
+}
+
+.folded {
+	display: block;
+	color: var(--semantic-color-text-secondary);
+}
+
+/* A person's comments in the transcript */
+
+.sent {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-small);
+}
