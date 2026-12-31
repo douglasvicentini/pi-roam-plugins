@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "doug.daybook",
+	"version": "0.1.0",
+	"title": "Daybook",
+	"description": "Start each day with up to three goals drafted from what waits on you, and close it by keeping what you learned in workstream memory, Nebula and a journal.",
+	"icon": "calendar_month",
+	"requires": ["pi.coding", "pi.harness", "pi.sessions", "pi.transcript"]
+}
