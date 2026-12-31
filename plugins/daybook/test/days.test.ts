@@ -1,0 +1,94 @@
+// A person's Days on the server: at most three goals, a fourth only by swapping an open one out, and a journal.
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { type Ctx, BACKGROUND_CONTEXT as context, until } from "@earendil-works/pi-roam/v1";
+import { owner, type PagePerson, person, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
+import { DayOf } from "../contract.ts";
+
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
+const DATE = "2026-12-31";
+
+let t: TestServer;
+let ana: PagePerson;
+
+beforeEach(async () => {
+	t = await testServer({ plugins: [ROOT], bases: "installed" }, context);
+	ana = await owner(t, context);
+});
+
+afterEach(async () => t.close(context));
+
+it("holds three goals, and takes a fourth only for an open one swapped out", async () => {
+	await add(ana, "billing", "review", "mockups");
+	await assert.rejects(add(ana, "registrations"), /at most 3 goals: swap one out/);
+
+	await as(ana, async (day, ctx) => day.tick({ id: "review", done: true }, ctx));
+	await assert.rejects(swap(ana, "registrations", "review"), /a done goal stays/);
+
+	await swap(ana, "registrations", "mockups");
+	assert.deepEqual(await goals(ana), ["billing", "review", "registrations"]);
+});
+
+it("ticks a goal done and open again, and adds the same goal once", async () => {
+	await add(ana, "billing");
+	await add(ana, "billing");
+	await as(ana, async (day, ctx) => day.tick({ id: "billing", done: true }, ctx));
+	assert.equal((await read(ana)).goals[0]?.state.kind, "done");
+
+	await as(ana, async (day, ctx) => day.tick({ id: "billing", done: false }, ctx));
+	assert.deepEqual(
+		(await read(ana)).goals.map(({ id, state }) => [id, state.kind]),
+		[["billing", "open"]],
+	);
+});
+
+it("keeps journal lines once each, in order", async () => {
+	await as(ana, async (day, ctx) => day.write({ id: "a", text: "Reviewed checkout #1490" }, ctx));
+	await as(ana, async (day, ctx) => day.write({ id: "b", text: "Vault rotates keys lazily" }, ctx));
+	await as(ana, async (day, ctx) => day.write({ id: "a", text: "Again" }, ctx));
+
+	assert.deepEqual(
+		(await read(ana)).journal.map(({ text }) => text),
+		["Reviewed checkout #1490", "Vault rotates keys lazily"],
+	);
+});
+
+it("is its person's own, a Day per date", async () => {
+	const ben = await person(t, { name: "Ben", in: [] }, context);
+	await add(ana, "billing");
+
+	assert.deepEqual(await goals(ben), []);
+	assert.deepEqual(await goals(ana, "2027-01-01"), []);
+	assert.deepEqual(await goals(ana), ["billing"]);
+});
+
+async function as<T>(
+	who: PagePerson,
+	act: (day: Awaited<ReturnType<typeof held>>, ctx: Ctx) => Promise<T>,
+	date = DATE,
+): Promise<T> {
+	return (await t.client(who, context)).root(async (ctx) => act(await held(ctx, date), ctx), context);
+}
+
+async function held(ctx: Ctx, date: string) {
+	return ctx.get(DayOf, { date });
+}
+
+async function add(who: PagePerson, ...ids: readonly string[]): Promise<void> {
+	for (const id of ids) {
+		await as(who, async (day, ctx) => day.add({ goal: { id, text: id, why: "", source: null }, swapOut: null }, ctx));
+	}
+}
+
+async function swap(who: PagePerson, id: string, out: string): Promise<null> {
+	return as(who, async (day, ctx) => day.add({ goal: { id, text: id, why: "", source: null }, swapOut: out }, ctx));
+}
+
+async function read(who: PagePerson, date = DATE) {
+	return as(who, async ({ day }, ctx) => until(day, () => true, ctx), date);
+}
+
+async function goals(who: PagePerson, date = DATE) {
+	return (await read(who, date)).goals.map(({ id }) => id);
+}

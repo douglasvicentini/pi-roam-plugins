@@ -1,6 +1,23 @@
 // What the facets share: a person's Day (its goals, each linked to where it came from, and its journal) and their
 // settings. A Day belongs to a person, not to a place, so one Day spans every profile they work in.
-import { arr, EpochMs, int, nul, obj, oneOf, SessionId, type Static, str, union } from "@earendil-works/pi-roam/v1";
+import {
+	arr,
+	bool,
+	EpochMs,
+	int,
+	method,
+	nul,
+	obj,
+	oneOf,
+	PersonId,
+	Server,
+	SessionId,
+	type Static,
+	str,
+	union,
+	whileFollowed,
+} from "@earendil-works/pi-roam/v1";
+import { daybookPlugin } from "./plugin.ts";
 
 /** A day where the person is, such as `2026-01-31`. */
 export const DayDate = str({ pattern: "^\\d{4}-\\d{2}-\\d{2}$" });
@@ -34,19 +51,23 @@ export const GoalState = union([
 /** How far a goal is (see `GoalState`). */
 export type GoalState = Static<typeof GoalState>;
 
-export const Goal = obj({
-	id: str({ min: 1, max: 100 }),
-	text: str({ min: 1, max: TEXT_MAX }),
+const Id = str({ min: 1, max: 100 });
+const Text = str({ min: 1, max: TEXT_MAX });
+
+const NewGoalFields = {
+	id: Id,
+	text: Text,
 	/** One line on why it matters today; `""` for a goal the person wrote. */
 	why: str({ max: TEXT_MAX }),
 	source: union([Source, nul()]),
-	state: GoalState,
-});
+};
+
+export const Goal = obj({ ...NewGoalFields, state: GoalState });
 
 /** One of a Day's goals. */
 export type Goal = Static<typeof Goal>;
 
-export const JournalLine = obj({ at: EpochMs, text: str({ min: 1, max: TEXT_MAX }) });
+export const JournalLine = obj({ id: Id, at: EpochMs, text: Text });
 
 /** One line of a Day's journal. */
 export type JournalLine = Static<typeof JournalLine>;
@@ -78,3 +99,30 @@ export const Settings = obj({
 export type Settings = Static<typeof Settings>;
 
 export const DEFAULT_SETTINGS: Settings = { dayStartsAt: 5 * 60, dayEndsAt: 18 * 60, hostsOff: [] };
+
+export const NewGoal = obj(NewGoalFields);
+
+/** A goal as it is added: open. */
+export type NewGoal = Static<typeof NewGoal>;
+
+/** The caller's Day on `date`, empty until something is added to it. */
+export const DayOf = daybookPlugin.remote("day", {
+	version: 1,
+	params: { date: DayDate },
+	hostAddress: () => Server(),
+	admission: obj({ person: PersonId }),
+	state: { day: whileFollowed(Day) },
+	methods: {
+		/**
+		 * Adds a goal; the same `id` again changes nothing. A full Day refuses it unless `swapOut` names an open goal to
+		 * take out for it.
+		 */
+		add: method(obj({ goal: NewGoal, swapOut: union([Id, nul()]) }), nul()),
+		edit: method(obj({ id: Id, text: Text }), nul()),
+		/** Marks a goal done, or open again. */
+		tick: method(obj({ id: Id, done: bool() }), nul()),
+		remove: method(obj({ id: Id }), nul()),
+		/** Adds a line to the journal; the same `id` again changes nothing. */
+		write: method(obj({ id: Id, text: Text }), nul()),
+	},
+});

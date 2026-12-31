@@ -1,0 +1,296 @@
+.today.today {
+	display: flex;
+	flex-direction: column;
+	gap: 20px;
+	box-sizing: border-box;
+	inline-size: min(880px, 100%);
+	max-block-size: 92dvh;
+	padding: 28px 0 0;
+}
+
+.head {
+	display: flex;
+	align-items: center;
+	gap: 16px;
+	padding-inline: 34px;
+}
+
+.head h2 {
+	flex: 1;
+	margin: 0;
+	font-size: 1.625rem;
+	line-height: 2rem;
+}
+
+.page {
+	display: flex;
+	flex-direction: column;
+	gap: 24px;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-ui-primary);
+}
+
+.today .page {
+	flex: 1;
+	min-block-size: min(24rem, 50vh);
+	padding: 2px 34px 34px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.section {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.sectionHead {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	padding-block-end: 4px;
+	border-block-end: 1px solid var(--semantic-color-border-secondary);
+}
+
+.sectionHead h3 {
+	margin: 0;
+	font: var(--semantic-typography-ui-primary);
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+}
+
+.sectionHead small,
+.said small,
+.adding small,
+.swap > small,
+.lines time {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.empty {
+	margin: 0;
+	color: var(--semantic-color-text-secondary);
+}
+
+.list,
+.lines {
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.goal {
+	display: flex;
+	align-items: flex-start;
+	gap: 12px;
+	padding-block: 10px;
+	border-block-end: 1px solid var(--semantic-color-border-secondary);
+}
+
+.said {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 2px;
+	min-inline-size: 0;
+}
+
+.what {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.goal[data-goal="done"] .what {
+	color: var(--semantic-color-text-secondary);
+	text-decoration: line-through;
+}
+
+.editing {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.editing input,
+.write input {
+	flex: 1;
+	min-inline-size: 0;
+	padding: 0;
+	border: 0;
+	outline: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+}
+
+.write {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding-inline: 14px 6px;
+	min-block-size: 40px;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-small);
+	background: var(--semantic-color-background-surface);
+}
+
+.write:focus-within {
+	border-color: var(--semantic-color-text-information);
+}
+
+.write input::placeholder {
+	color: var(--semantic-color-text-secondary);
+}
+
+.tick {
+	display: grid;
+	flex: none;
+	box-sizing: border-box;
+	inline-size: 24px;
+	block-size: 24px;
+	padding: 0;
+	place-items: center;
+	border: 1.5px solid var(--semantic-color-text-information);
+	border-radius: 50%;
+	background: none;
+	color: var(--semantic-color-text-information);
+	cursor: pointer;
+	transition: background-color 140ms ease-out;
+}
+
+.tick svg {
+	inline-size: 16px;
+	block-size: 16px;
+	opacity: 0%;
+	scale: 0.5;
+	transition:
+		opacity 140ms ease-out,
+		scale 140ms ease-out;
+}
+
+.tick:hover svg {
+	opacity: 55%;
+	scale: 1;
+}
+
+.tick[data-checked] {
+	background: var(--semantic-color-text-information);
+	color: var(--semantic-color-background-canvas);
+}
+
+.tick[data-checked] svg {
+	opacity: 100%;
+	scale: 1;
+}
+
+.tick:focus-visible {
+	outline: 2px solid var(--semantic-color-focus-ring);
+	outline-offset: 2px;
+}
+
+.swap {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 14px 16px;
+	border: 1px solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-small);
+}
+
+.adding {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	margin: 0;
+}
+
+.choices {
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.choice {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	padding-block: 6px;
+	cursor: pointer;
+}
+
+.hidden {
+	position: absolute;
+	overflow: hidden;
+	inline-size: 1px;
+	block-size: 1px;
+	clip-path: inset(50%);
+}
+
+.acts {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.lines li {
+	display: flex;
+	gap: 12px;
+	padding-block: 4px;
+}
+
+.lines time {
+	flex: none;
+	inline-size: 3rem;
+	font-variant-numeric: tabular-nums;
+}
+
+.rail {
+	inline-size: 100%;
+}
+
+.railCount {
+	margin-inline-start: auto;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+.railGoals {
+	display: flex;
+	flex-direction: column;
+	margin: 0 0 8px 32px;
+	padding: 0;
+	list-style: none;
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.railGoals a {
+	display: block;
+	overflow: hidden;
+	padding: 2px 6px;
+	color: var(--semantic-color-text-primary);
+	text-decoration: none;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.railGoals [data-goal="done"] a {
+	color: var(--semantic-color-text-secondary);
+	text-decoration: line-through;
+}
+
+.railGoals a:focus-visible {
+	outline: 2px solid var(--semantic-color-focus-ring);
+	outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.tick,
+	.tick svg {
+		transition: none;
+	}
+}
