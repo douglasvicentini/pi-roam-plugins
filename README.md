@@ -8,6 +8,11 @@ Each plugin lives in `plugins/<name>/` with its own `plugin.json`, `plugin.ts`, 
 The root `package.json` declares `"chord": { "plugins": ["plugins/*"] }` so Pi Roam discovers every
 plugin in this repository automatically.
 
+## Plugins
+
+- [Markdown](plugins/markdown/README.md) (`doug.markdown`): Markdown documents you and agents write together, in a
+  live preview, with comment threads and a history of who changed what.
+
 ## Install
 
 ```bash

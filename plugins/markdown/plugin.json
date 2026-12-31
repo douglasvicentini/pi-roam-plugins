@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "doug.markdown",
+	"version": "0.1.0",
+	"title": "Markdown",
+	"description": "Markdown documents you and agents write together: edit in a live preview, see every change with who made it, and keep comment threads on the text.",
+	"icon": "edit_square",
+	"requires": ["pi.harness", "pi.sign-in", "pi.sessions", "pi.transcript", "pi.mentions"]
+}
