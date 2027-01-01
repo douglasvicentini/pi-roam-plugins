@@ -8,7 +8,7 @@ import { BACKGROUND_CONTEXT as context, type RequestId, type SessionId } from "@
 import { type KindServer, kindServer, refused } from "@earendil-works/pi-roam/v1/testing";
 import { LessonKind } from "../contract.ts";
 import { tutorPlugin } from "../plugin.ts";
-import tutorServer from "../server.ts";
+import tutorServer, { migrateLesson } from "../server.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const FAKE_SESSION = "01900000-0000-7000-8000-000000000001" as SessionId;
@@ -121,7 +121,7 @@ it("enforces probing -> planning -> teaching phase transitions and nodeId valida
 
 	await k.holding(agentCaller, k.pi, lesson, async (ref, ctx) => {
 		// Cannot savePlan during probing.
-		await refused(ref.savePlan!({ mermaid: "graph TD\n  a[A] --> b[B]" }, ctx), "invalid");
+		await refused(ref.savePlan!({ mermaid: "graph TD\n  a[A] --> b[B]", rationale: "Why." }, ctx), "invalid");
 
 		const planned = await ref.recordProbeDone!(
 			{ holds: "1D derivatives", ranOut: "multi-branch gradient sums", toVerify: "batched Jacobians" },
@@ -131,14 +131,31 @@ it("enforces probing -> planning -> teaching phase transitions and nodeId valida
 		assert.equal(planned.assessment?.holds, "1D derivatives");
 
 		// Invalid cyclic plan rejected.
-		await refused(ref.savePlan!({ mermaid: "graph TD\n  a[A] --> b[B] --> a" }, ctx), "invalid");
+		await refused(ref.savePlan!({ mermaid: "graph TD\n  a[A] --> b[B] --> a", rationale: "Why." }, ctx), "invalid");
 
 		// Valid plan saved.
 		const saved = await ref.savePlan!(
-			{ mermaid: "graph TD\n  slope[Local slope] --> chain[Chain rule] --> sums[Branch sums]" },
+			{
+				mermaid: "graph TD\n  slope[Local slope] --> chain[Chain rule] --> sums[Branch sums]",
+				rationale: "Starts from slopes you already hold.",
+			},
 			ctx,
 		);
 		assert.deepEqual(saved.nodeIds, ["slope", "chain", "sums"]);
+		assert.equal(saved.review?.raise, true);
+
+		// Teaching waits for the learner's Start on the plan card.
+		const teach = {
+			kind: "recall" as const,
+			role: "predict" as const,
+			nodeId: "sums",
+			question: "How do two branch gradients combine?",
+			referenceAnswer: "They sum by the multivariable chain rule.",
+		};
+		await refused(ref.createCheck!(teach, ctx), "invalid");
+		const started = await ref.settlePlanReview!({ reviewId: saved.review!.reviewId, answer: { start: true } }, ctx);
+		assert.equal(started.phase, "teaching");
+		assert.equal(started.planReview, undefined);
 
 		// Unknown nodeId rejected with valid node list.
 		await refused(
@@ -155,18 +172,8 @@ it("enforces probing -> planning -> teaching phase transitions and nodeId valida
 			"invalid",
 		);
 
-		// Valid Free Recall check transitions planning -> teaching automatically and hides referenceAnswer.
-		const recallActive = await ref.createCheck!(
-			{
-				kind: "recall",
-				role: "predict",
-				nodeId: "sums",
-				question: "How do two branch gradients combine?",
-				referenceAnswer: "They sum by the multivariable chain rule.",
-			},
-			ctx,
-		);
-		assert.equal(ref.lesson!.value.phase, "teaching");
+		// A teaching check hides its referenceAnswer.
+		const recallActive = await ref.createCheck!(teach, ctx);
 		assert.equal(JSON.stringify(ref.lesson!.value).includes("multivariable chain rule"), false);
 
 		// "I don't know" records honest gap and reveals reference answer + records visit.
@@ -280,4 +287,85 @@ it("answers a retried submit with the verdict and explanation it first gave", as
 		assert.equal(retried.explanation, "Why.");
 		assert.equal(retried.settledAt, first.settledAt);
 	});
+});
+
+it("applies known marks: never on the goal or a taught step, kept through a rewrite, taken back by a check", async () => {
+	const { learner, lesson, agentCaller } = await setupLesson();
+	const mermaid =
+		"graph TD\n  slope[Local slope] --> chain[Chain rule] --> sums[Branch sums]\n  shapes[Shapes] --> sums";
+
+	const reviewId = await k.holding(agentCaller, k.pi, lesson, async (ref, ctx) => {
+		await ref.recordProbeDone!({ holds: "derivatives", ranOut: "chains" }, ctx);
+		return (await ref.savePlan!({ mermaid, rationale: "Why." }, ctx)).review!.reviewId;
+	});
+
+	await k.holding(learner, k.pi, lesson, async (ref, ctx) => {
+		await refused(ref.markKnown!({ nodeId: "sums", known: true }, ctx), "invalid");
+		await ref.markKnown!({ nodeId: "chain", known: true }, ctx);
+		assert.deepEqual((await ref.markKnown!({ nodeId: "slope", known: true }, ctx)).known, ["slope", "chain"]);
+	});
+
+	await k.holding(agentCaller, k.pi, lesson, async (ref, ctx) => {
+		// A rewrite drops marks on nodes that went and keeps the open card.
+		const rewritten = await ref.savePlan!(
+			{
+				mermaid: "graph TD\n  chain[Chain rule] --> sums[Branch sums]\n  shapes[Shapes] --> sums",
+				rationale: "Shorter.",
+			},
+			ctx,
+		);
+		assert.deepEqual(rewritten.state.known, ["chain"]);
+		assert.deepEqual(rewritten.review, { reviewId, raise: false });
+		await ref.settlePlanReview!({ reviewId, answer: { start: true } }, ctx);
+
+		const active = await ref.createCheck!(
+			{ kind: "recall", role: "check", nodeId: "shapes", question: "Shapes?", referenceAnswer: "Rows by columns." },
+			ctx,
+		);
+		await ref.submitCheck!({ checkId: active.checkId, answer: { dontKnow: true } }, ctx);
+	});
+
+	await k.holding(learner, k.pi, lesson, async (ref, ctx) => {
+		// During teaching a taught step can't be marked.
+		await refused(ref.markKnown!({ nodeId: "shapes", known: true }, ctx), "invalid");
+	});
+
+	await k.holding(agentCaller, k.pi, lesson, async (ref, ctx) => {
+		// Repair: teaching a known node takes its mark back.
+		await ref.createCheck!(
+			{ kind: "recall", role: "check", nodeId: "chain", question: "Chain?", referenceAnswer: "Multiply." },
+			ctx,
+		);
+		assert.deepEqual(ref.lesson!.value.known, []);
+	});
+});
+
+it("keeps a lesson in Planning when the learner sends changes", async () => {
+	const { lesson, agentCaller } = await setupLesson();
+
+	await k.holding(agentCaller, k.pi, lesson, async (ref, ctx) => {
+		await ref.recordProbeDone!({ holds: "derivatives", ranOut: "chains" }, ctx);
+		const { review } = await ref.savePlan!({ mermaid: "graph TD\n  a[A] --> b[B]", rationale: "Why." }, ctx);
+		await refused(ref.settlePlanReview!({ reviewId: review!.reviewId, answer: { start: false } }, ctx), "invalid");
+		const state = await ref.settlePlanReview!(
+			{ reviewId: review!.reviewId, answer: { start: false, note: "Only B." } },
+			ctx,
+		);
+		assert.equal(state.phase, "planning");
+		assert.equal(state.planReview, undefined);
+		// The rewrite after it raises a new card.
+		const next = await ref.savePlan!({ mermaid: "graph TD\n  b[B]", rationale: "Only B." }, ctx);
+		assert.equal(next.review?.raise, true);
+	});
+});
+
+it("reads a version 2 lesson with no known marks", () => {
+	const v2 = {
+		phase: "teaching",
+		mechanic: "mc",
+		goal: "G",
+		visits: [],
+		checks: [{ checkId: "c", role: "probe", verdict: "correct" }],
+	};
+	assert.deepEqual(migrateLesson(v2, 2), { ...v2, known: [] });
 });

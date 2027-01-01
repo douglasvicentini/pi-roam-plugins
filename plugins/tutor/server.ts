@@ -1,6 +1,7 @@
 // Tutor server facet: persists LessonKind state, server-private check commitments, grading, and tool switches.
 
 import { randomUUID } from "node:crypto";
+import type { RequestId } from "@earendil-works/pi-roam/v1";
 import { type Ctx, defineFacet, epochNow, forbidden, invalid, until } from "@earendil-works/pi-roam/v1";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
 import { RequestOutcomeOf, serveRequestTypes, thingServer } from "@earendil-works/pi-roam/v1/server";
@@ -15,25 +16,33 @@ import {
 	EMPTY_LESSON,
 	LessonKind,
 	LessonState,
+	PlanReviewRequest,
+	planReviewProblem,
 	type SettledCheck,
 	TOOL_SWITCHES,
 	TutorToolsKind,
 } from "./contract.ts";
 import { tutorPlugin } from "./plugin.ts";
 import { type CommitmentRecord, CommitmentsStore, serveCommitments } from "./src/commitments-store.ts";
-import { parseMermaidPlan } from "./src/plan-dag.ts";
+import { derivePlanView, parseMermaidPlan } from "./src/plan-dag.ts";
 import { displayIndexOf, originalIndexOf, shuffleOptions } from "./src/shuffle.ts";
 
 const LessonVal = tutorPlugin.thingValue(LessonKind, "state", {
-	version: 2,
+	version: 3,
 	schema: LessonState,
 	empty: EMPTY_LESSON,
-	// Version 1 kept every settled check whole; version 2 keeps what the lesson reads of each.
-	migrate: (old) => {
-		const lesson = old as unknown as LessonState & { readonly checks: readonly SettledCheck[] };
-		return { ...lesson, checks: lesson.checks.map(checkRecord) };
-	},
+	migrate: migrateLesson,
 });
+
+/**
+ * A lesson stored at version `from`, as version 3 reads it. Version 1 kept every settled check whole; version 2 keeps
+ * what the lesson reads of each; version 3 adds known marks and the plan card.
+ */
+export function migrateLesson(old: unknown, from: number): LessonState {
+	const lesson = old as Omit<LessonState, "known">;
+	const checks = from < 2 ? (lesson.checks as unknown as readonly SettledCheck[]).map(checkRecord) : lesson.checks;
+	return { ...lesson, checks, known: [] };
+}
 
 const Switches = tutorPlugin.thingValue(TutorToolsKind, "switches", switchesValue(TOOL_SWITCHES));
 
@@ -44,7 +53,7 @@ const UNRAISED_MS = 60_000;
 
 export default defineFacet((host, facet) => {
 	serveCommitments(host);
-	serveRequestTypes(facet, [CheckRequest]);
+	serveRequestTypes(facet, [CheckRequest, PlanReviewRequest]);
 	serveToolSwitches(host, TutorToolsKind, TOOL_SWITCHES, Switches);
 
 	thingServer(host, LessonKind, {
@@ -56,6 +65,7 @@ export default defineFacet((host, facet) => {
 					phase: "probing",
 					mechanic: input.mechanic ?? "mc",
 					goal: (input.goal ?? "").trim(),
+					known: [],
 					visits: [],
 					checks: [],
 				},
@@ -73,22 +83,20 @@ export default defineFacet((host, facet) => {
 				return settled;
 			};
 
+			/** Whether a request raised by a task is (or may still be) open: not yet raised counts for a while. */
+			const stillOpen = async (
+				pending: { readonly request?: RequestId; readonly createdAt: number },
+				ctx: Ctx,
+			): Promise<boolean> => {
+				if (pending.request === undefined) return epochNow() - pending.createdAt < UNRAISED_MS;
+				const { outcome } = await ctx.get(RequestOutcomeOf, { request: pending.request });
+				return (await until(outcome, () => true, ctx)).kind === "open";
+			};
+
 			/** `active`, settled as expired, when its request is no longer open (or never came): it may be replaced. */
 			const staleCheck = async (active: ActiveCheck | undefined, ctx: Ctx): Promise<SettledCheck | undefined> => {
-				if (active === undefined) return undefined;
-				const open =
-					active.request === undefined
-						? epochNow() - active.createdAt < UNRAISED_MS
-						: (
-								await until(
-									(
-										await ctx.get(RequestOutcomeOf, { request: active.request })
-									).outcome,
-									() => true,
-									ctx,
-								)
-							).kind === "open";
-				return open ? undefined : settle(active, { verdict: "expired", dontKnow: false });
+				if (active === undefined || (await stillOpen(active, ctx))) return undefined;
+				return settle(active, { verdict: "expired", dontKnow: false });
 			};
 
 			const requireAgent = () => {
@@ -132,7 +140,7 @@ export default defineFacet((host, facet) => {
 					return val.value.value;
 				},
 
-				savePlan: async ({ mermaid }, ctx) => {
+				savePlan: async ({ mermaid, rationale }, ctx) => {
 					requireAgent();
 					const current = val.value.value;
 					if (current.phase === "probing") {
@@ -146,12 +154,82 @@ export default defineFacet((host, facet) => {
 						mermaid: parsed.plan.mermaid,
 						nodes: [...parsed.plan.nodes],
 						edges: [...parsed.plan.edges],
+						rationale: rationale.trim(),
 					};
-					await val.update((state) => ({ ...state, plan }), ctx);
+					// An open card reads the live plan, so a rewrite keeps it; a card gone without an answer is replaced.
+					const open =
+						current.phase === "planning" &&
+						current.planReview !== undefined &&
+						(await stillOpen(current.planReview, ctx));
+					const review =
+						current.phase !== "planning"
+							? undefined
+							: open && current.planReview !== undefined
+								? { reviewId: current.planReview.reviewId, raise: false }
+								: { reviewId: `plan_${randomUUID().replace(/-/g, "").slice(0, 16)}`, raise: true };
+					const createdAt = epochNow();
+					await val.update((state) => {
+						const goals = new Set(goalIds(plan));
+						const ids = new Set(plan.nodes.map((n) => n.id));
+						const { planReview: _, ...rest } = state;
+						return {
+							...rest,
+							plan,
+							// Marks follow their slugs through a rewrite; a goal is never known.
+							known: state.known.filter((id) => ids.has(id) && !goals.has(id)),
+							...(review === undefined
+								? {}
+								: {
+										planReview:
+											!review.raise && state.planReview !== undefined
+												? state.planReview
+												: { reviewId: review.reviewId, createdAt },
+									}),
+						};
+					}, ctx);
 					return {
 						state: val.value.value,
 						nodeIds: plan.nodes.map((n) => n.id),
+						...(review === undefined ? {} : { review }),
 					};
+				},
+
+				markKnown: async ({ nodeId, known }, ctx) => {
+					await val.update((state) => {
+						markGate(state, nodeId, known);
+						const marks = new Set(state.known);
+						if (known) marks.add(nodeId);
+						else marks.delete(nodeId);
+						return { ...state, known: (state.plan?.nodes ?? []).map((n) => n.id).filter((id) => marks.has(id)) };
+					}, ctx);
+					return val.value.value;
+				},
+
+				attachPlanReview: async ({ reviewId, request }, ctx) => {
+					requireAgent();
+					await val.update(
+						(state) =>
+							state.planReview?.reviewId === reviewId
+								? { ...state, planReview: { ...state.planReview, request } }
+								: state,
+						ctx,
+					);
+					return null;
+				},
+
+				settlePlanReview: async ({ reviewId, answer }, ctx) => {
+					requireAgent();
+					if (answer !== undefined) {
+						const problem = planReviewProblem(answer);
+						if (problem !== undefined) throw invalid("args", problem);
+					}
+					await val.update((state) => {
+						// A retried settle finds its card already gone: the first one stands.
+						if (state.planReview?.reviewId !== reviewId) return state;
+						const { planReview: _, ...rest } = state;
+						return { ...rest, phase: answer?.start === true ? "teaching" : state.phase };
+					}, ctx);
+					return val.value.value;
 				},
 
 				createCheck: async (input, ctx) => {
@@ -233,8 +311,8 @@ export default defineFacet((host, facet) => {
 						};
 						return {
 							...state,
-							// First teaching check transitions planning -> teaching automatically.
-							phase: state.phase === "planning" && active.role !== "probe" ? "teaching" : state.phase,
+							// Teaching a node the learner marked known takes the mark back: it is being repaired.
+							known: state.known.filter((id) => id !== active?.nodeId),
 							activeCheck: active,
 						};
 					}, ctx);
@@ -401,6 +479,29 @@ function probeDoneGate(state: LessonState): void {
 	}
 }
 
+/** The plan's goals: the nodes nothing depends on. */
+function goalIds(plan: NonNullable<LessonState["plan"]>): string[] {
+	const parents = new Set(plan.edges.map((e) => e.from));
+	return plan.nodes.filter((n) => !parents.has(n.id)).map((n) => n.id);
+}
+
+/**
+ * Refuses a known mark `state` can't take: no plan, an unknown node or a goal; during Teaching, a node already being
+ * taught or taught. Unmarking a known node is always allowed.
+ */
+function markGate(state: LessonState, nodeId: string, known: boolean): void {
+	const plan = state.plan;
+	if (plan === undefined) throw invalid("args", "There is no lesson map yet.");
+	if (!plan.nodes.some((n) => n.id === nodeId)) throw invalid("args", `Unknown nodeId "${nodeId}".`);
+	if (!known) return;
+	if (goalIds(plan).includes(nodeId)) throw invalid("args", "The goal can't be marked as known.");
+	if (state.phase !== "teaching") return;
+	const node = derivePlanView(plan, state.visits, state.activeCheck?.nodeId, state.known).find((n) => n.id === nodeId);
+	if (node?.status === "current" || node?.status === "visited") {
+		throw invalid("args", "Only steps not taught yet can be marked as known.");
+	}
+}
+
 /** Refuses a check `state` can't take now (one open, too many, the wrong phase or node); else where it sits. */
 function checkGate(
 	state: LessonState,
@@ -424,6 +525,9 @@ function checkGate(
 	}
 	if (state.plan === undefined) {
 		throw invalid("args", "Write the lesson map with plan_init before posing teaching checks.");
+	}
+	if (state.phase === "planning") {
+		throw invalid("args", "The learner hasn't started the lesson yet: wait for their answer on the plan card.");
 	}
 	const targetId = input.nodeId?.trim();
 	const validIds = state.plan.nodes.map((n) => n.id).join(", ");

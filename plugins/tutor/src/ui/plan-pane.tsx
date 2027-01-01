@@ -1,9 +1,9 @@
-// Tutor Plan side pane & Lesson Thing view: handles all 4 Hold states cleanly,
-// renders EmptyState / Probing / Planning / live semantic-token Dependency DAG,
-// lets the learner start a lesson or toggle Multiple Choice vs Free Recall.
+// Tutor Plan side pane & Lesson Thing view: handles all 4 Hold states cleanly, renders EmptyState / Probing /
+// Planning / the live map as a flat list in teaching order with Know it marks and the plan card under it, and lets the
+// learner start a lesson or toggle Multiple Choice vs Free Recall.
 
 import { Button, Chip, Collapsible, EmptyState, Heading, SegmentedControl } from "@earendil-works/elanor-react";
-import { idOf, type SessionId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { idOf, type RequestId, type SessionId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import {
 	type Command,
 	ErrorLine,
@@ -16,15 +16,16 @@ import {
 	useCommand,
 	useMessages,
 	usePageSlot,
+	useRequest,
 	useThing,
 	useThings,
 } from "@earendil-works/pi-roam/v1/web";
 import type { SideCommandsProps, SidePartProps } from "@earendil-works/pi-roam/v1/web/transcript";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { type LessonId, LessonKind, type LessonState, type QuizMechanic } from "../../contract.ts";
 import { messages } from "../../messages.ts";
 import { tutorPlugin } from "../../plugin.ts";
-import { derivePlanView } from "../plan-dag.ts";
+import { derivePlanView, type PlanNodeStatus } from "../plan-dag.ts";
 import styles from "./tutor.module.css";
 
 const tutorWeb = plugin(tutorPlugin.name);
@@ -171,6 +172,29 @@ export function LessonHoldView({ hold }: { readonly hold: LessonHold }): ReactNo
 	return <LessonBody canEdit={canEdit} lesson={lesson} title={name} />;
 }
 
+function statusKey(
+	status: PlanNodeStatus,
+): "nodeCurrent" | "nodeVisited" | "nodeKnown" | "nodeNotNeeded" | "nodeUpcoming" {
+	switch (status) {
+		case "current":
+			return "nodeCurrent";
+		case "visited":
+			return "nodeVisited";
+		case "known":
+			return "nodeKnown";
+		case "not_needed":
+			return "nodeNotNeeded";
+		case "upcoming":
+			return "nodeUpcoming";
+	}
+}
+
+/** The plan card's own form under the map: the same request, answered from either place. */
+function PaneReviewForm({ request }: { readonly request: RequestId }): ReactNode {
+	const state = useRequest(request);
+	return <div className={styles.paneCard}>{state.renderForm()}</div>;
+}
+
 function phaseChipMeta(phase: LessonState["phase"]): {
 	readonly key: "phaseTeaching" | "phasePlanning" | "phaseProbing";
 	readonly semantic: "positive" | "neutral";
@@ -180,6 +204,11 @@ function phaseChipMeta(phase: LessonState["phase"]): {
 	return { key: "phaseProbing", semantic: "neutral" };
 }
 
+type LessonEdit = {
+	readonly setMechanic: (args: { mechanic: QuizMechanic }, ctx: never) => Promise<LessonState>;
+	readonly markKnown?: (args: { nodeId: string; known: boolean }, ctx: never) => Promise<LessonState>;
+};
+
 function LessonBody({
 	title,
 	lesson,
@@ -187,12 +216,11 @@ function LessonBody({
 }: {
 	readonly title: string;
 	readonly lesson: LessonState;
-	readonly canEdit:
-		| { readonly setMechanic: (args: { mechanic: QuizMechanic }, ctx: never) => Promise<LessonState> }
-		| undefined;
+	readonly canEdit: LessonEdit | undefined;
 }): ReactNode {
 	const { t } = useMessages(messages);
 	const mechanicAction = useAction();
+	const markAction = useAction();
 	const phaseMeta = phaseChipMeta(lesson.phase);
 
 	const onMechanicChange = (next: readonly QuizMechanic[]) => {
@@ -200,9 +228,17 @@ function LessonBody({
 		if (!picked || picked === lesson.mechanic || !canEdit) return;
 		void mechanicAction.run((ctx) => canEdit.setMechanic({ mechanic: picked }, ctx as never));
 	};
+	const markKnown = canEdit?.markKnown;
+	const onMark = (nodeId: string, known: boolean) => {
+		if (markKnown === undefined) return;
+		void markAction.run((ctx) => markKnown({ nodeId, known }, ctx as never));
+	};
 
-	const derived = lesson.plan ? derivePlanView(lesson.plan, lesson.visits, lesson.activeCheck?.nodeId) : undefined;
-	const labelOf = new Map(derived?.map((node) => [node.id, node.label]));
+	const derived = lesson.plan
+		? derivePlanView(lesson.plan, lesson.visits, lesson.activeCheck?.nodeId, lesson.known)
+		: undefined;
+	const numberOf = new Map(derived?.map((node, index) => [node.id, index + 1]));
+	const startId = lesson.phase === "planning" ? derived?.find((n) => n.status === "upcoming")?.id : undefined;
 	const probeCount = lesson.checks.filter((c) => c.role === "probe").length;
 
 	return (
@@ -223,39 +259,49 @@ function LessonBody({
 				) : null}
 			</div>
 
+			{lesson.plan?.rationale ? (
+				<div className={`${styles.rationale} ${styles.selectableBody}`} data-selectable="" data-tutor-rationale="">
+					<strong>{t("planWhy")}:</strong> {lesson.plan.rationale}
+				</div>
+			) : null}
+
 			{derived !== undefined ? (
 				<div className={styles.dag} data-tutor-dag="">
 					{derived.map((node, index) => {
-						// A connector only from the row above when it is this node's one parent; other prerequisites are named.
-						const linked = node.parents.length === 1 && node.parents[0] === derived[index - 1]?.id;
-						const after =
-							node.parents.length > 0 && !linked ? node.parents.map((id) => labelOf.get(id) ?? id) : [];
+						const needs = node.parents.map((id) => numberOf.get(id)).filter((n) => n !== undefined);
+						// Planning: any step but the goal. Teaching: only steps not being taught or taught.
+						const markable =
+							markKnown !== undefined &&
+							!node.isGoal &&
+							node.status !== "not_needed" &&
+							(lesson.phase === "planning" || node.status === "upcoming" || node.status === "known");
 						return (
-							<div key={node.id} style={{ "--tutor-depth": node.depth } as CSSProperties}>
-								{linked ? <div aria-hidden="true" className={styles.dagEdge} data-tutor-edge="" /> : null}
-								<div className={styles.dagNode} data-tutor-node={node.id} data-status={node.status}>
-									<span aria-hidden="true" className={styles.dagDot}>
-										{node.status === "visited" ? "✓" : node.status === "current" ? "●" : index + 1}
-									</span>
-									<div className={styles.dagContent}>
-										<div className={`${styles.dagTitle} ${styles.selectableBody}`}>{node.label}</div>
-										{after.length > 0 ? (
-											<div className={styles.dagAfter}>{t("afterParents", after.join(", "))}</div>
-										) : null}
-										<div className={styles.dagMeta}>
-											<span>
-												{node.status === "current"
-													? t("nodeCurrent")
-													: node.status === "visited"
-														? t("nodeVisited")
-														: t("nodeUpcoming")}
-											</span>
-											{node.checkCount > 0 ? <span>· {t("checksCount", node.checkCount)}</span> : null}
-											{node.hasOpenCheck ? <span>· {t("openCheckBadge")}</span> : null}
-											{node.isGoal ? <span>· {t("nodeGoal")}</span> : null}
-										</div>
+							<div className={styles.dagNode} data-status={node.status} data-tutor-node={node.id} key={node.id}>
+								<span aria-hidden="true" className={styles.dagDot}>
+									{node.status === "visited" ? "✓" : node.status === "current" ? "●" : index + 1}
+								</span>
+								<div className={styles.dagContent}>
+									<div className={`${styles.dagTitle} ${styles.selectableBody}`}>{node.label}</div>
+									<div className={styles.dagMeta}>
+										<span>{t(statusKey(node.status))}</span>
+										{node.id === startId ? <span data-tutor-start-here="">· {t("startHere")}</span> : null}
+										{needs.length > 0 ? <span>· {t("needsSteps", needs.join(", "))}</span> : null}
+										{node.checkCount > 0 ? <span>· {t("checksCount", node.checkCount)}</span> : null}
+										{node.hasOpenCheck ? <span>· {t("openCheckBadge")}</span> : null}
+										{node.isGoal ? <span>· {t("nodeGoal")}</span> : null}
 									</div>
 								</div>
+								{markable ? (
+									<Button
+										data-tutor-know-it={node.id}
+										density="compact"
+										disabled={markAction.pending}
+										hierarchy="tertiary"
+										onClick={() => onMark(node.id, node.status !== "known")}
+									>
+										{node.status === "known" ? t("unmarkKnown") : t("knowIt")}
+									</Button>
+								) : null}
 							</div>
 						);
 					})}
@@ -270,8 +316,14 @@ function LessonBody({
 				</span>
 			)}
 
+			{markAction.error ? <ErrorLine text={t("markFailed")} /> : null}
+
+			{lesson.phase === "planning" && lesson.planReview?.request !== undefined ? (
+				<PaneReviewForm request={lesson.planReview.request} />
+			) : null}
+
 			{lesson.assessment ? (
-				<Collapsible.Root defaultOpen={derived === undefined}>
+				<Collapsible.Root defaultOpen={derived === undefined || lesson.phase === "planning"}>
 					<Collapsible.Trigger>
 						{t("assessmentHeading")} ({t("probesCount", lesson.assessment.probeCount)})
 					</Collapsible.Trigger>

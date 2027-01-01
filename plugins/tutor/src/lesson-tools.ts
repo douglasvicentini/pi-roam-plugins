@@ -20,6 +20,7 @@ import {
 	QuizMechanic,
 	TutorToolsKind,
 } from "../contract.ts";
+import { type PendingPlanReview, WaitingPlanReview } from "./plan-review.ts";
 import { type PendingCheck, WaitingCheck } from "./waiting.ts";
 
 export const TUTOR_TOOLS_DESCRIPTION =
@@ -257,39 +258,64 @@ export function probeDoneTool(lessonId: LessonId): CodeModeTool {
 			return answered({
 				phase: next.phase,
 				probeCount: next.assessment?.probeCount ?? 0,
-				next: "Probing concluded. Now author the minimal dependency map with plan_init, summarize the approach in prose, and ask the learner to confirm before teaching.",
+				next: "Probing concluded. Now write the minimal dependency map and a short rationale with plan_init: it raises the plan card, so end your turn after one sentence in chat.",
 			});
 		},
 	});
 }
 
-export function planInitTool(lessonId: LessonId): CodeModeTool {
+export function planInitTool(lessonId: LessonId): HarnessTool {
 	return defineTool({
 		name: agentTool(LessonKind.name, "plan_init"),
 		scope: "main",
+		// Called directly: during Planning its plan card goes under this call.
+		direct: true,
 		description:
-			"Writes or rewrites this lesson's live Mermaid dependency DAG (`graph TD`). " +
-			"Use permanent lowercase slugs (`a-z`, `0-9`, `-`, `_`) and `-->` prerequisite edges (no subgraphs or styles). " +
+			"Writes or rewrites this lesson's live Mermaid dependency DAG (`graph TD`) and the short rationale shown " +
+			"above it. Use permanent lowercase slugs (`a-z`, `0-9`, `-`, `_`) and `-->` prerequisite edges (no " +
+			"subgraphs or styles). During Planning it raises the plan card: end your turn and wait for the learner. " +
 			"Every later quiz/explain call must reference one of these exact nodeIds.",
 		parameters: obj({
 			mermaid: described(
 				str({ min: 1, max: 20_000 }),
 				"Mermaid graph block, e.g.:\ngraph TD\n  local-slope[Sensitivity as local slope] --> chain[Chaining sensitivities] --> goal[Backprop weight updates]",
 			),
+			rationale: described(
+				str({ min: 1, max: 2000 }),
+				"One or two sentences: why the path starts where it does and runs this way, from the probe evidence.",
+			),
 		}),
 		structuredOutputSchema: obj({
 			nodeIds: arr(str()),
-			reminder: str(),
+			note: str(),
 		}),
-		execute: async ({ mermaid }, _api, context) => {
-			const { nodeIds } = await chord(
-				async (ctx) => (await getThingWith(LessonKind, lessonId, "edit", ctx)).savePlan({ mermaid }, ctx),
+		execute: async ({ mermaid, rationale }, api, context) => {
+			const { nodeIds, review } = await chord(
+				async (ctx) =>
+					(await getThingWith(LessonKind, lessonId, "edit", ctx)).savePlan({ mermaid, rationale }, ctx),
 				context,
 			);
+			if (review?.raise === true) {
+				const pending: PendingPlanReview = {
+					input: { lessonId, reviewId: review.reviewId, conversation: conversationKey(api.conversationId) },
+					callId: api.callId,
+				};
+				await api.commit(
+					async (tx) =>
+						tx.createTask(WaitingPlanReview, pending, {
+							ownership: { kind: "conversation" },
+							conversationId: api.conversationId,
+							background: true,
+						}),
+					context,
+				);
+			}
 			return answered({
 				nodeIds,
-				reminder:
-					"These are the plan's valid nodeIds for every quiz and explain call from here on. Reference them exactly.",
+				note:
+					review === undefined
+						? "Map updated. Mention the change in one line and go on teaching; reference these nodeIds exactly."
+						: "The plan card shows this map. Write one sentence in chat, then end your turn and wait for the learner.",
 			});
 		},
 	});
@@ -377,11 +403,8 @@ export function phaseToolsFor(lessonId: LessonId, lesson: LessonState): readonly
 	}
 
 	if (lesson.phase === "planning") {
-		const tools: HarnessTool[] = [planInitTool(lessonId), setGoalTool(lessonId)];
-		if (lesson.plan !== undefined) {
-			tools.push(lesson.mechanic === "mc" ? quizTool(lessonId) : explainTool(lessonId));
-		}
-		return tools;
+		// Teaching tools wait for the learner's Start on the plan card.
+		return [planInitTool(lessonId), setGoalTool(lessonId)];
 	}
 
 	// teaching

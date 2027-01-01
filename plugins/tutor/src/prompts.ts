@@ -25,18 +25,21 @@ function checkToolFor(phase: LessonState["phase"], mechanic: QuizMechanic): stri
 
 function formatPlanSummary(lesson: LessonState): string {
 	if (!lesson.plan) return "";
-	const derived = derivePlanView(lesson.plan, lesson.visits, lesson.activeCheck?.nodeId);
+	const derived = derivePlanView(lesson.plan, lesson.visits, lesson.activeCheck?.nodeId, lesson.known);
 	const lines = derived.map((n) => {
-		const mark = n.status === "current" ? "[current]" : n.status === "visited" ? "[visited]" : "[upcoming]";
 		const goalTag = n.isGoal ? " (goal)" : "";
-		return `  - ${n.id} ${mark}: ${n.label}${goalTag}`;
+		return `  - ${n.id} [${n.status.replace("_", " ")}]: ${n.label}${goalTag}`;
 	});
-	return [`Valid nodeIds for every check call: ${lesson.plan.nodes.map((n) => n.id).join(", ")}`, ...lines].join("\n");
+	return [
+		`Valid nodeIds for every check call: ${lesson.plan.nodes.map((n) => n.id).join(", ")}`,
+		"Teaching order:",
+		...lines,
+	].join("\n");
 }
 
 /**
- * The lesson's doctrine: its text changes only with the phase, the check mode and whether the map exists, so it is
- * sent again only then (Durable sends a section only when it changed).
+ * The lesson's doctrine: its text changes only with the phase and the check mode, so it is sent again only then
+ * (Durable sends a section only when it changed).
  */
 export function renderTutorDoctrine(lesson: LessonState): string {
 	const checkTool = checkToolFor(lesson.phase, lesson.mechanic);
@@ -62,14 +65,13 @@ export function renderTutorDoctrine(lesson: LessonState): string {
 		return [
 			header,
 			`## Phase 2: Planning`,
-			lesson.plan !== undefined
-				? `The lesson map is live in the Tutor side pane. If the learner asks for adjustments, rewrite it with \`${toolName("plan_init")}\`. Once the learner confirms the plan, begin teaching the first step with \`${checkTool}\` (which enters the Teaching phase automatically).`
-				: [
-						`Author the **minimal dependency DAG** from what the learner already holds (or unconditional foundations) to their goal using \`${toolName("plan_init")}\`.`,
-						`- Pass a Mermaid \`graph TD\` block with permanent lowercase slugs (\`a-z\`, \`0-9\`, \`-\`, \`_\`) and \`-->\` prerequisite edges (no subgraphs or styles). Stress-test roots: push down any disguised theorem so every root is genuinely unconditional for this learner.`,
-						`- Present the approach in a few sentences of prose explaining the path and why. Never repeat the Mermaid block or outline the nodes in chat—the learner sees the live map in the Tutor side pane.`,
-						`- Ask the learner to confirm the plan and **end your turn** without teaching yet.`,
-					].join("\n"),
+			[
+				`Author the **minimal dependency DAG** from what the learner already holds (or unconditional foundations) to their goal using \`${toolName("plan_init")}\`.`,
+				`- Pass a Mermaid \`graph TD\` block with permanent lowercase slugs (\`a-z\`, \`0-9\`, \`-\`, \`_\`) and \`-->\` prerequisite edges (no subgraphs or styles). Stress-test roots: push down any disguised theorem so every root is genuinely unconditional for this learner.`,
+				`- Pass a \`rationale\` of one or two sentences: why the path starts where it does, from the probe evidence. The Tutor pane shows it above the map.`,
+				`- \`${toolName("plan_init")}\` raises the plan card, where the learner starts the lesson or sends a note; in the pane they can mark steps they already know. Write **one sentence** in chat, never restate the plan or its nodes, and **end your turn**. Teaching tools open once they press Start.`,
+				`- When they send changes, rewrite with \`${toolName("plan_init")}\` (\`${toolName("set_goal")}\` first if the goal narrows); it raises a new card.`,
+			].join("\n"),
 			SHARED_CRAFT,
 		].join("\n\n");
 	}
@@ -84,7 +86,8 @@ export function renderTutorDoctrine(lesson: LessonState): string {
 		`  - Use \`${checkTool}\` with \`role: "predict"\` **before** explaining when the learner can plausibly reason toward the discovery (Socratic; arrives open immediately).`,
 		`  - Use \`${checkTool}\` with \`role: "check"\` **after** explaining (Expository; arrives tucked behind a "Check your understanding" button so they finish reading first). Always write the complete explanation *above* a \`check\` call.`,
 		`- **Tag every check with a valid \`nodeId\`** from the lesson map in the lesson state; the live map derives current/visited positions from your tags.`,
-		`- **Repair before continuing.** If a check misses or reveals a fragile guess, diagnose and strengthen that step before building anything on top of it. Call \`${toolName("plan_init")}\` anytime the learner's real understanding shifts the dependency map.`,
+		`- **Follow the teaching order and skip what is held.** Don't teach \`[known]\` (the learner marked it) or \`[not needed]\` (it only leads to known steps) nodes. The learner may mark upcoming steps known while you teach.`,
+		`- **Repair before continuing.** If a check misses or reveals a fragile guess, diagnose and strengthen that step before building anything on top of it. If it sits on a \`[known]\` node, that claim may be wrong: re-teach the known node (a check tagged with it clears the mark). Call \`${toolName("plan_init")}\` anytime the learner's real understanding shifts the dependency map, and mention the change in one line.`,
 		SHARED_CRAFT,
 	].join("\n\n");
 }
@@ -99,6 +102,7 @@ export function renderLessonState(lesson: LessonState): string {
 		lesson.activeCheck
 			? `**An open check (${lesson.activeCheck.checkId}) is waiting for the learner.** Do not pose another check until they answer.`
 			: "",
+		lesson.planReview ? "**The plan card is waiting for the learner.** Don't teach until they answer it." : "",
 		lesson.phase === "probing" ? `Probes answered: ${probeCount}` : "",
 		assessmentBlock(lesson),
 		lesson.plan !== undefined ? `## Lesson map\n${formatPlanSummary(lesson)}` : "",

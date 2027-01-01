@@ -1,4 +1,5 @@
-// Tutor worker facet: registers WaitingCheck task, TutorToolsKind switches, and phase-gated LessonKind harness.
+// Tutor worker facet: registers the WaitingCheck and WaitingPlanReview tasks, TutorToolsKind switches, and the
+// phase-gated LessonKind harness.
 
 import { contribute, defineFacet, withTicks } from "@earendil-works/pi-roam/v1";
 import { defineExtension, type PromptSection } from "@earendil-works/pi-roam/v1/worker";
@@ -21,6 +22,7 @@ import {
 	TUTOR_LESSON_DESCRIPTION,
 	TUTOR_TOOLS_DESCRIPTION,
 } from "./src/lesson-tools.ts";
+import { WaitingPlanReview } from "./src/plan-review.ts";
 import { renderLessonState, renderTutorDoctrine } from "./src/prompts.ts";
 import { WaitingCheck } from "./src/waiting.ts";
 
@@ -49,7 +51,9 @@ export default defineFacet((host, self) => {
 	let currentLesson: { readonly id: LessonId; readonly state: LessonState } | undefined;
 
 	contribute(host, tutorPlugin.id("tasks"), (part) => {
-		part.contribute(HarnessPlugins, [defineExtension({ name: tutorPlugin.id("agent"), tasks: [WaitingCheck] })]);
+		part.contribute(HarnessPlugins, [
+			defineExtension({ name: tutorPlugin.id("agent"), tasks: [WaitingCheck, WaitingPlanReview] }),
+		]);
 	});
 
 	// Session-scoped LessonKind: dynamically gates tools and prompt sections by phase, mechanic, and plan presence.

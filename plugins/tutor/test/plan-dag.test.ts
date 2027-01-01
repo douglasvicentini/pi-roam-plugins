@@ -111,6 +111,40 @@ describe("derivePlanView", () => {
 	});
 });
 
+describe("derivePlanView with known marks", () => {
+	const parsed = parseMermaidPlan(
+		[
+			"graph TD",
+			"  signals[Signals] --> routing[Routing]",
+			"  queues[Task queues] --> routing",
+			"  signals --> xdc[XDC workflows]",
+			"  queues --> xdc",
+			"  routing --> cmk[CMK execution] --> trace[End-to-end trace]",
+			"  xdc --> trace",
+		].join("\n"),
+	);
+	assert.equal(parsed.ok, true);
+	const plan = parsed.ok ? parsed.plan : { mermaid: "", nodes: [], edges: [] };
+	const statusOf = (view: ReturnType<typeof derivePlanView>) => Object.fromEntries(view.map((n) => [n.id, n.status]));
+
+	it("drops a prerequisite only the known node needs, keeping those another path still needs", () => {
+		assert.deepEqual(statusOf(derivePlanView(plan, [], undefined, ["cmk"])), {
+			signals: "upcoming",
+			queues: "upcoming",
+			routing: "not_needed",
+			xdc: "upcoming",
+			cmk: "known",
+			trace: "upcoming",
+		});
+	});
+
+	it("lets the node being taught and visited nodes win over known and not needed", () => {
+		const view = derivePlanView(plan, [{ nodeId: "routing", checkId: "c1", role: "check" }], "cmk", ["cmk"]);
+		assert.equal(statusOf(view).cmk, "current");
+		assert.equal(statusOf(view).routing, "visited");
+	});
+});
+
 describe("shuffleOptions", () => {
 	it("is deterministic per checkId and preserves bijective index mapping", () => {
 		const options = ["Alpha", "Beta", "Gamma", "Delta"];

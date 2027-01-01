@@ -202,8 +202,6 @@
 }
 
 .dagNode {
-	/* Indented by depth, capped so a deep map still fits a phone's width. */
-	margin-left: calc(min(var(--tutor-depth, 0), 4) * 14px);
 	display: flex;
 	align-items: flex-start;
 	gap: 10px;
@@ -244,11 +242,10 @@
 	font-weight: 600;
 }
 
-.dagEdge {
-	width: 1px;
-	height: 12px;
-	margin-left: calc(min(var(--tutor-depth, 0), 4) * 14px + 6px);
-	background: var(--semantic-color-border-edge);
+/* What the learner holds, and what only leads there: still listed, out of the way. */
+.dagNode[data-status="known"],
+.dagNode[data-status="not_needed"] {
+	opacity: 0.55;
 }
 
 .dagContent {
@@ -270,9 +267,17 @@
 	font-weight: 400;
 }
 
-.dagAfter {
+.rationale {
 	color: var(--semantic-color-text-secondary);
-	font-size: 11px;
+	font-size: 13px;
+	line-height: 1.5;
+}
+
+/* The plan card's form under the map: framed like the chat's card. */
+.paneCard {
+	padding: 12px;
+	border: 1px solid var(--semantic-color-border-edge);
+	border-radius: var(--semantic-dimension-radius-medium, 10px);
 }
 
 .dagMeta {

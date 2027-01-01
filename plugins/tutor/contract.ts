@@ -1,4 +1,4 @@
-// Shared contracts for doug.tutor: LessonKind, TutorToolsKind, CheckRequest, and CheckResultEntry.
+// Shared contracts for doug.tutor: LessonKind, TutorToolsKind, CheckRequest, PlanReviewRequest, and their entries.
 // Data only: imported by server, worker, and web facets. Public schemas never carry hidden answer keys.
 
 import {
@@ -54,6 +54,8 @@ export const PlanDagSchema = obj({
 	mermaid: str({ min: 1, max: 20_000 }),
 	nodes: arr(PlanNodeSchema, { min: 1, max: 50 }),
 	edges: arr(PlanEdgeSchema, { max: 200 }),
+	/** Why the path starts and runs as it does, shown above the map. */
+	rationale: opt(str({ max: 2000 })),
 });
 export type PlanDagData = Static<typeof PlanDagSchema>;
 
@@ -121,12 +123,24 @@ export const CheckRecord = obj({
 });
 export type CheckRecord = Static<typeof CheckRecord>;
 
+/** The plan card waiting for the learner: Planning ends only through its answer. */
+export const PlanReview = obj({
+	reviewId: str({ min: 1, max: 120 }),
+	createdAt: EpochMs,
+	/** The request its task raised, once raised. */
+	request: opt(str<RequestId>({ min: 1 })),
+});
+export type PlanReview = Static<typeof PlanReview>;
+
 export const LessonState = obj({
 	phase: LessonPhase,
 	mechanic: QuizMechanic,
 	goal: str({ max: 1000 }),
 	assessment: opt(ProbeAssessment),
 	plan: opt(PlanDagSchema),
+	/** Plan nodes the learner marked as already held: not taught, and what only they need is not needed. */
+	known: arr(str({ min: 1, max: 64 }), { max: 50 }),
+	planReview: opt(PlanReview),
 	visits: arr(PlanVisitSchema, { max: 500 }),
 	activeCheck: opt(ActiveCheck),
 	checks: arr(CheckRecord, { max: 500 }),
@@ -137,6 +151,7 @@ export const EMPTY_LESSON: LessonState = {
 	phase: "probing",
 	mechanic: "mc",
 	goal: "",
+	known: [],
 	visits: [],
 	checks: [],
 };
@@ -179,9 +194,18 @@ export const WithdrawCheckInput = obj({
 });
 export type WithdrawCheckInput = Static<typeof WithdrawCheckInput>;
 
+export const PlanReviewAnswer = obj({
+	/** Start teaching now; false sends the note back for a rewrite. */
+	start: bool(),
+	note: opt(str({ max: 4000 })),
+});
+export type PlanReviewAnswer = Static<typeof PlanReviewAnswer>;
+
 export const SavePlanResult = obj({
 	state: LessonState,
 	nodeIds: arr(str()),
+	/** During Planning, the plan card the new map waits on; `raise` when no card shows it yet. */
+	review: opt(obj({ reviewId: str(), raise: bool() })),
 });
 export type SavePlanResult = Static<typeof SavePlanResult>;
 
@@ -206,7 +230,19 @@ export const LessonKind = tutorPlugin.thing("lesson", {
 			}),
 			LessonState,
 		),
-		savePlan: method(obj({ mermaid: str({ min: 1, max: 20_000 }) }), SavePlanResult),
+		savePlan: method(
+			obj({ mermaid: str({ min: 1, max: 20_000 }), rationale: str({ min: 1, max: 2000 }) }),
+			SavePlanResult,
+		),
+		markKnown: method(obj({ nodeId: str({ min: 1, max: 64 }), known: bool() }), LessonState),
+		attachPlanReview: method(
+			obj({ reviewId: str({ min: 1, max: 120 }), request: str<RequestId>({ min: 1 }) }),
+			nul(),
+		),
+		settlePlanReview: method(
+			obj({ reviewId: str({ min: 1, max: 120 }), answer: opt(PlanReviewAnswer) }),
+			LessonState,
+		),
 		createCheck: method(CreateCheckInput, ActiveCheck),
 		attachRequest: method(obj({ checkId: str({ min: 1, max: 120 }), request: str<RequestId>({ min: 1 }) }), nul()),
 		submitCheck: method(SubmitCheckInput, SettledCheck),
@@ -222,6 +258,9 @@ export const LessonKind = tutorPlugin.thing("lesson", {
 				"setGoal",
 				"recordProbeDone",
 				"savePlan",
+				"markKnown",
+				"attachPlanReview",
+				"settlePlanReview",
 				"createCheck",
 				"attachRequest",
 				"submitCheck",
@@ -293,6 +332,46 @@ export const CheckRequest = tutorPlugin.request("check", {
 });
 
 export const CheckResultEntry = tutorPlugin.entry<SettledCheck>("check-result");
+
+export const PlanReviewInput = obj({
+	lessonId: LessonId,
+	reviewId: str({ min: 1, max: 120 }),
+	conversation: ConversationKey,
+});
+export type PlanReviewInput = Static<typeof PlanReviewInput>;
+
+export function planReviewProblem(answer: PlanReviewAnswer): string | undefined {
+	if (answer.start || (answer.note ?? "").trim().length > 0) return undefined;
+	return "Write what should change, or start the lesson.";
+}
+
+/** The plan card: its form reads the live plan from the lesson, so a rewrite shows on the same card. */
+export const PlanReviewRequest = tutorPlugin.request("plan", {
+	version: 1,
+	input: PlanReviewInput,
+	answer: PlanReviewAnswer,
+	answeredBy: { atLeast: participant },
+	raisedBy: "agents",
+	workerRaise: true,
+	notice: false,
+	title: messages.message("planRequestTitle"),
+	describe: () => "Lesson plan",
+	validateAnswer: (_input, answer) => {
+		const problem = planReviewProblem(answer);
+		if (problem !== undefined) throw invalid("args", problem);
+	},
+});
+
+/** How the plan card settled, as the transcript keeps it. */
+export const PlanReviewOutcome = obj({
+	outcome: oneOf("started", "changes", "closed"),
+	note: opt(str({ max: 4000 })),
+	known: arr(str({ max: 200 })),
+	notNeeded: arr(str({ max: 200 })),
+});
+export type PlanReviewOutcome = Static<typeof PlanReviewOutcome>;
+
+export const PlanReviewEntry = tutorPlugin.entry<PlanReviewOutcome>("plan-review");
 
 export const TOOL_SWITCHES = ["lesson_start"] as const;
 

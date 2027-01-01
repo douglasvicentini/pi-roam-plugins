@@ -1,7 +1,7 @@
-// Durable background task that raises a CheckRequest, waits for settlement across restarts,
-// grades/reveals via the Lesson server, and admits a CheckResultEntry to wake the agent.
+// Durable background tasks that raise a Tutor request, wait for it to settle across restarts, settle it in the Lesson
+// and admit an entry that wakes the agent: WaitingCheck for check cards (graded, revealed), and the shared skeleton.
 
-import type { Context, RequestId } from "@earendil-works/pi-roam/v1";
+import type { Context, JsonValue, RequestId } from "@earendil-works/pi-roam/v1";
 import {
 	chord,
 	defineTask,
@@ -16,6 +16,7 @@ import {
 	CheckRequest,
 	type CheckRequestInput,
 	CheckResultEntry,
+	type LessonId,
 	LessonKind,
 	type SettledCheck,
 } from "../contract.ts";
@@ -69,135 +70,178 @@ export function formatSettledForAgent(settled: SettledCheck): string {
 	return lines.join("\n");
 }
 
-function settledAnswerFrom(
-	signal: RequestSettledValue | undefined,
-):
-	| { readonly kind: "resolved"; readonly answer: CheckAnswer }
-	| { readonly kind: "closed"; readonly status: "declined" | "expired" } {
+/** How a request settled: its answer, or closed without one. */
+export type Settlement<A> =
+	| { readonly kind: "resolved"; readonly answer: A }
+	| { readonly kind: "closed"; readonly status: "declined" | "expired" };
+
+function settlementFrom<A>(signal: RequestSettledValue | undefined): Settlement<A> {
 	if (signal?.status === "resolved") {
-		return { kind: "resolved", answer: signal.result as CheckAnswer };
+		return { kind: "resolved", answer: signal.result as A };
 	}
 	return { kind: "closed", status: signal?.status === "expired" ? "expired" : "declined" };
 }
 
-export const WaitingCheck = defineTask<PendingCheck, State, null>({
-	name: tutorPlugin.id("waiting-check"),
-	version: 1,
-	initial: () => ({ phase: "raise", attempt: 1 }),
-	phases: {
-		raise: async (task, runtime, context) => {
-			const { input, callId } = task.input;
-			let receipt: Awaited<ReturnType<typeof raiseAsAgents>>;
-			try {
-				// The same call raises the same request again: a retry or a restart finds the one raised.
-				receipt = await raiseAsAgents(
-					CheckRequest,
-					// The card's heading names the step; no line under it.
-					{ input, why: "" },
-					withRequestInvocation(
-						{ taskId: runtime.taskId, conversationId: runtime.conversationId, callId },
-						context,
+/** What a settled request tells the agent: the words it reads, and the entry the transcript shows. */
+export interface Admission {
+	readonly content: string;
+	readonly entry: { readonly kind: string; readonly data: JsonValue };
+}
+
+type Lesson = Awaited<ReturnType<typeof lessonWith>>;
+
+/** What a waiting task does with its request, in its lesson. */
+interface WaitingSpec<P extends { readonly callId: string }, I> {
+	readonly name: string;
+	readonly type: Parameters<typeof raiseAsAgents<I>>[0];
+	readonly input: (pending: P) => I & JsonValue;
+	readonly lessonId: (pending: P) => LessonId;
+	/** Records the raised request in the lesson, so it can tell an open request from one gone. */
+	readonly attach: (lesson: Lesson, pending: P, request: RequestId, ctx: Ctx) => Promise<unknown>;
+	/** Settles the request in the lesson (safe to repeat) and says what the agent is told. */
+	readonly settle: (lesson: Lesson, pending: P, settlement: Settlement<JsonValue>, ctx: Ctx) => Promise<Admission>;
+}
+
+type Ctx = Parameters<Parameters<typeof chord>[0]>[0];
+
+function lessonWith(lessonId: LessonId, ctx: Ctx) {
+	return getThingWith(LessonKind, lessonId, "edit", ctx);
+}
+
+/**
+ * A background task that raises `spec.type` under the tool call that made it (the card goes there), waits for its
+ * settlement, settles it in the lesson and admits what the agent is told. When it gives up, it settles the request
+ * as expired, so the lesson is never left waiting on it.
+ */
+export function waitingTask<P extends { readonly callId: string }, I>(spec: WaitingSpec<P, I>) {
+	const expire = async (pending: P, context: Context): Promise<void> => {
+		try {
+			await chord(
+				async (ctx) =>
+					spec.settle(
+						await lessonWith(spec.lessonId(pending), ctx),
+						pending,
+						{ kind: "closed", status: "expired" },
+						ctx,
 					),
-				);
-				await chord(
-					async (ctx) =>
-						(await lessonOf(task.input, ctx)).attachRequest(
-							{ checkId: input.checkId, request: receipt.request },
-							ctx,
+				context,
+			);
+		} catch {
+			// Best effort: the lesson also replaces a request that is no longer open.
+		}
+	};
+
+	return defineTask<P, State, null>({
+		name: spec.name,
+		version: 1,
+		initial: () => ({ phase: "raise", attempt: 1 }),
+		phases: {
+			raise: async (task, runtime, context) => {
+				let receipt: Awaited<ReturnType<typeof raiseAsAgents>>;
+				try {
+					// The same call raises the same request again: a retry or a restart finds the one raised.
+					receipt = await raiseAsAgents(
+						spec.type,
+						// The card's heading names it; no line under it.
+						{ input: spec.input(task.input), why: "" },
+						withRequestInvocation(
+							{ taskId: runtime.taskId, conversationId: runtime.conversationId, callId: task.input.callId },
+							context,
 						),
+					);
+					await chord(
+						async (ctx) =>
+							spec.attach(await lessonWith(spec.lessonId(task.input), ctx), task.input, receipt.request, ctx),
+						context,
+					);
+				} catch (error) {
+					runtime.signal.throwIfAborted();
+					const { attempt } = task.state.checkpoint;
+					if (attempt >= ATTEMPTS) {
+						await expire(task.input, context);
+						throw error;
+					}
+					await runtime.sleepUntil(runtime.now() + RETRY_MS, { phase: "raise", attempt: attempt + 1 }, context);
+					return;
+				}
+
+				const { request, status } = receipt;
+				// Closed with no wake to come (its session archived meanwhile): it goes, never waited on for good.
+				if (status !== "open" && status !== "resolved") {
+					await expire(task.input, context);
+					await runtime.commit(() => DONE, context);
+					return;
+				}
+
+				await runtime.commit(
+					() => ({
+						status: "sleeping",
+						signals: [RequestSettled.key(request)],
+						checkpoint: { phase: "wait", request },
+					}),
 					context,
 				);
-			} catch (error) {
-				runtime.signal.throwIfAborted();
-				const { attempt } = task.state.checkpoint;
-				if (attempt >= ATTEMPTS) {
+			},
+
+			wait: async (task, runtime, context) => {
+				const { request, attempt = 1 } = task.state.checkpoint;
+				const signal = await runtime.readSignal(RequestSettled, request, context);
+				const settlement = settlementFrom<JsonValue>(signal?.kind === "value" ? signal.value : undefined);
+
+				let admission: Admission;
+				try {
+					admission = await chord(
+						async (ctx) =>
+							spec.settle(await lessonWith(spec.lessonId(task.input), ctx), task.input, settlement, ctx),
+						context,
+					);
+				} catch (error) {
+					runtime.signal.throwIfAborted();
+					if (attempt < ATTEMPTS) {
+						await runtime.sleepUntil(
+							runtime.now() + RETRY_MS,
+							{ phase: "wait", request, attempt: attempt + 1 },
+							context,
+						);
+						return;
+					}
 					await expire(task.input, context);
 					throw error;
 				}
-				await runtime.sleepUntil(runtime.now() + RETRY_MS, { phase: "raise", attempt: attempt + 1 }, context);
-				return;
-			}
 
-			const { request, status } = receipt;
-			// Closed with no wake to come (its session archived meanwhile): the check goes, never waited on for good.
-			if (status !== "open" && status !== "resolved") {
-				await expire(task.input, context);
-				await runtime.commit(() => DONE, context);
-				return;
-			}
+				const conversation = await runtime.conversation(runtime.conversationId, context);
 
-			await runtime.commit(
-				() => ({
-					status: "sleeping",
-					signals: [RequestSettled.key(request)],
-					checkpoint: { phase: "wait", request },
-				}),
-				context,
-			);
-		},
-
-		wait: async (task, runtime, context) => {
-			const { request, attempt = 1 } = task.state.checkpoint;
-			const signal = await runtime.readSignal(RequestSettled, request, context);
-			const outcome = settledAnswerFrom(signal?.kind === "value" ? signal.value : undefined);
-
-			let settled: SettledCheck;
-			try {
-				settled = await chord(async (ctx) => {
-					const lesson = await lessonOf(task.input, ctx);
-					if (outcome.kind === "resolved") {
-						return lesson.submitCheck({ checkId: task.input.input.checkId, answer: outcome.answer }, ctx);
-					}
-					return lesson.withdrawCheck({ checkId: task.input.input.checkId, status: outcome.status }, ctx);
+				await runtime.commit(async (tx) => {
+					await conversation?.admit(tx, {
+						type: "input",
+						whenBusy: "steer",
+						onAbort: "keep",
+						content: admission.content,
+						entry: admission.entry,
+					});
+					return DONE;
 				}, context);
-			} catch (error) {
-				runtime.signal.throwIfAborted();
-				if (attempt < ATTEMPTS) {
-					await runtime.sleepUntil(
-						runtime.now() + RETRY_MS,
-						{ phase: "wait", request, attempt: attempt + 1 },
-						context,
-					);
-					return;
-				}
-				await expire(task.input, context);
-				throw error;
-			}
-
-			const conversation = await runtime.conversation(runtime.conversationId, context);
-
-			await runtime.commit(async (tx) => {
-				await conversation?.admit(tx, {
-					type: "input",
-					whenBusy: "steer",
-					onAbort: "keep",
-					content: formatSettledForAgent(settled),
-					entry: { kind: CheckResultEntry.kind, data: settled },
-				});
-				return DONE;
-			}, context);
+			},
 		},
-	},
-	abort: async (task, runtime, context) => {
-		await expire(task.input, context);
-		return runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context);
+		abort: async (task, runtime, context) => {
+			await expire(task.input, context);
+			return runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context);
+		},
+	});
+}
+
+export const WaitingCheck = waitingTask<PendingCheck, CheckRequestInput>({
+	name: tutorPlugin.id("waiting-check"),
+	type: CheckRequest,
+	input: (pending) => pending.input,
+	lessonId: (pending) => pending.input.lessonId,
+	attach: (lesson, pending, request, ctx) => lesson.attachRequest({ checkId: pending.input.checkId, request }, ctx),
+	settle: async (lesson, pending, settlement, ctx) => {
+		const { checkId } = pending.input;
+		const settled =
+			settlement.kind === "resolved"
+				? await lesson.submitCheck({ checkId, answer: settlement.answer as CheckAnswer }, ctx)
+				: await lesson.withdrawCheck({ checkId, status: settlement.status }, ctx);
+		return { content: formatSettledForAgent(settled), entry: { kind: CheckResultEntry.kind, data: settled } };
 	},
 });
-
-/** The check's lesson, as the session's agents edit it. */
-function lessonOf({ input }: PendingCheck, ctx: Parameters<Parameters<typeof chord>[0]>[0]) {
-	return getThingWith(LessonKind, input.lessonId, "edit", ctx);
-}
-
-/** Withdraws the check as expired when its task gives up, so the lesson can pose the next one. */
-async function expire(pending: PendingCheck, context: Context): Promise<void> {
-	try {
-		await chord(
-			async (ctx) =>
-				(await lessonOf(pending, ctx)).withdrawCheck({ checkId: pending.input.checkId, status: "expired" }, ctx),
-			context,
-		);
-	} catch {
-		// Best effort: createCheck also replaces a check whose request is no longer open.
-	}
-}
