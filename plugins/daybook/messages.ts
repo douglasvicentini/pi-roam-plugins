@@ -75,6 +75,8 @@ export const messages = daybookPlugin.messages({
 		learnings: "Learnings to keep",
 		keptCount: (kept: number, all: number) => `${String(kept)} of ${String(all)} kept`,
 		nothingLearned: "Nothing from today's sessions looks worth keeping.",
+		unread: (count: number) =>
+			`Couldn't read ${count === 1 ? "1 session" : `${String(count)} sessions`}: what ${count === 1 ? "it" : "they"} said isn't here.`,
 		keepLearning: (learning: string) => `Keep: ${learning}`,
 		fromSession: (name: string) => `From “${name}”`,
 		whereTo: (learning: string) => `Where to keep ${learning}`,
@@ -89,6 +91,8 @@ export const messages = daybookPlugin.messages({
 		waitingFor: (where: string) => (where === "Nebula" ? "Waiting to be sent to Nebula" : where),
 		sendToNebula: (count: number) => (count === 1 ? "Send 1 to Nebula" : `Send ${String(count)} to Nebula`),
 		yesterdayOpen: "Yesterday wasn't closed: what you learned there waits to be kept.",
+		dayOpen: (weekday: string) => `${weekday} wasn't closed: what you learned there waits to be kept.`,
+		closeDue: "Time to close the day",
 		pastEnd: (hour: string) => `It's past ${hour}. Close the day to keep what you learned.`,
 		journalButton: "Journal",
 		daysKept: (count: number) => (count === 1 ? "1 day" : `${String(count)} days`),

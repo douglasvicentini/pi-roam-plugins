@@ -14,7 +14,7 @@ import { modalRouteView, openModalRoute, useModalRouteHref } from "@earendil-wor
 import type { ReactNode } from "react";
 import { messages } from "../messages.ts";
 import { daybookPlugin } from "../plugin.ts";
-import { useToday } from "./day-here.ts";
+import { usePastEnd, useToday } from "./day-here.ts";
 import styles from "./today.module.css";
 import { TodayModalRoute, TodayPage } from "./today-page.tsx";
 
@@ -47,12 +47,13 @@ function TodayRow(): ReactNode {
 	const { t } = useMessages(messages);
 	const href = useModalRouteHref();
 	const hold = useToday();
+	const isLate = usePastEnd();
 
 	if (hold.kind !== "ready") {
 		return null;
 	}
 
-	const { goals } = hold.held.data.day;
+	const { goals, closedAt } = hold.held.data.day;
 	const done = goals.filter(({ state }) => state.kind === "done").length;
 
 	return (
@@ -68,6 +69,9 @@ function TodayRow(): ReactNode {
 				{goals.length === 0 ? null : (
 					<span className={styles["railCount"]}>{`${String(done)}/${String(goals.length)}`}</span>
 				)}
+				{isLate && closedAt === null && goals.length > 0 ? (
+					<span aria-label={t("closeDue")} className={styles["railDot"]} data-close-due="" role="img" />
+				) : null}
 			</ButtonLink>
 			{goals.length === 0 ? null : (
 				<ul className={styles["railGoals"]}>

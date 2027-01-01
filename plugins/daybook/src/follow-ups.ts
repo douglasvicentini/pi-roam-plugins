@@ -12,7 +12,15 @@ import {
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { useHeld, useHost } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useState } from "react";
-import { DEFAULT_SETTINGS, type FollowUp, type FollowUpGroup, type Pull, Pulls, type PullsRead } from "../contract.ts";
+import {
+	DAY_STARTS_AT,
+	DaybookSession,
+	type FollowUp,
+	type FollowUpGroup,
+	type Pull,
+	Pulls,
+	type PullsRead,
+} from "../contract.ts";
 import { Desk, type Kept } from "./adhd/contract.ts";
 import { dayStart } from "./dates.ts";
 import { useDate } from "./day-here.ts";
@@ -41,7 +49,7 @@ export interface Gathered {
 /** Everything that waits on the person, by source. */
 export function useFollowUps(): readonly Gathered[] {
 	const date = useDate();
-	const since = dayStart(date, DEFAULT_SETTINGS.dayStartsAt) - DAY_MS;
+	const since = dayStart(date, DAY_STARTS_AT) - DAY_MS;
 
 	return [usePullsGathered(), useSessionsGathered(since), useInboxGathered(), useDeskGathered(date)];
 }
@@ -120,14 +128,27 @@ const SESSIONS = {
 };
 const LIST = ["list"] as const;
 
+const SESSION = ["session"] as const;
+
+/** The person's Daybook session, once made; `null` before, and while it isn't known. */
+function useDaybookSession(): string | null {
+	const hold = useHeld(DaybookSession, {}, SESSION);
+
+	return hold.kind === "ready" ? hold.held.data.session : null;
+}
+
 function useSessionsGathered(since: number): Gathered {
 	const hold = useHeld(RolePlaces, SESSIONS, LIST);
+	const daybook = useDaybookSession();
 
 	if (hold.kind !== "ready") {
 		return gathered("sessions", hold.kind === "loading" ? LOADING : { kind: "failed", error: errorOf(hold) });
 	}
 
-	return sessionsGathered(hold.held.data.list.rows, since);
+	return sessionsGathered(
+		hold.held.data.list.rows.filter(({ workspace }) => workspace !== daybook),
+		since,
+	);
 }
 
 interface SessionRow {

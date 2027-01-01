@@ -5,12 +5,15 @@ import {
 	type Ctx,
 	constant,
 	deny,
+	eq,
 	type FacetHost,
 	method,
 	nul,
 	obj,
 	PersonId,
 	type PiRoamPrincipal,
+	queries,
+	query,
 	type SessionId,
 	SessionId as SessionIdSchema,
 	sessionOf,
@@ -31,6 +34,7 @@ const Store = daybookPlugin.local("daybook-session-store", {
 	version: 1,
 	params: {},
 	members: {
+		rows: queries(obj({ session: SessionIdSchema }), { of: obj({ person: PersonId }) }),
 		of: method(obj({ person: PersonId }), union([SessionIdSchema, nul()])),
 		keep: method(obj({ person: PersonId, session: SessionIdSchema })),
 	},
@@ -44,8 +48,10 @@ const making = new Map<PersonId, Promise<SessionId>>();
 export function serveDaybookSessions(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(Store, (_params, self) => {
 		const rows = self.table(Rows);
+		const of = ({ person }: { person: PersonId }) => query(Rows).where((row) => eq(row.person, person));
 
 		return {
+			rows: self.queries(rows, { map: ({ session }) => ({ session }) }, { of }),
 			of: async ({ person }, ctx) => (await self.tx(async (tx) => tx.get(rows, { person }), ctx))?.session ?? null,
 			keep: async (row, ctx) =>
 				self.tx(async (tx) => {
@@ -82,6 +88,10 @@ export function serveDaybookSessions(host: FacetHost<PiRoamPrincipal>): void {
 			};
 
 			return {
+				session: self.derive(
+					[self.liveQuery(store.rows.of, { person }, { first: 1 })],
+					([{ rows: found }]) => found[0]?.session ?? null,
+				),
 				ensure: async (_args, ctx) => {
 					const now = making.get(person) ?? ensure(ctx).finally(() => making.delete(person));
 					making.set(person, now);

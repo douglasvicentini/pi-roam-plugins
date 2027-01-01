@@ -2,9 +2,10 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { type Ctx, BACKGROUND_CONTEXT as context, until } from "@earendil-works/pi-roam/v1";
+import { type Ctx, BACKGROUND_CONTEXT as context, epochOf, until } from "@earendil-works/pi-roam/v1";
 import { owner, type PagePerson, person, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
-import { DayOf } from "../contract.ts";
+import { DayOf, DRAFT_MS } from "../contract.ts";
+import { mayDraft, mayHarvest } from "../src/days.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const DATE = "2026-12-31";
@@ -81,6 +82,46 @@ it("drafts a Day once on its first open, and again only when asked", async () =>
 	assert.equal(read.draft?.kind, "taken");
 
 	assert.equal(await as(ana, async (day, ctx) => day.startDraft({ again: true }, ctx)), true);
+});
+
+it("drafts and harvests again what a page that closed left, once it has taken too long, never while it comes", () => {
+	const drafting = { kind: "drafting", at: epochOf(0) } as const;
+	const harvesting = { kind: "harvesting", at: epochOf(0) } as const;
+
+	assert.equal(mayDraft(drafting, false, DRAFT_MS - 1), false);
+	assert.equal(mayDraft(drafting, true, DRAFT_MS - 1), false);
+	assert.equal(mayDraft(drafting, false, DRAFT_MS), true);
+	assert.equal(mayHarvest(harvesting, false, DRAFT_MS - 1), false);
+	assert.equal(mayHarvest(harvesting, false, DRAFT_MS), true);
+	assert.equal(mayHarvest({ kind: "kept", at: epochOf(0), results: [] }, true, DRAFT_MS), false);
+});
+
+it("takes what came of a learning sent to Nebula only from the sending it is waiting on", async () => {
+	const waiting = {
+		id: "lazy",
+		text: "keys rotate lazily.",
+		target: "nebula",
+		outcome: "waiting",
+		detail: "Nebula",
+	} as const;
+	const outcome = async () => {
+		const { harvest } = await read(ana);
+
+		return harvest?.kind === "kept" ? harvest.results.map(({ outcome: each }) => each) : [];
+	};
+	await as(ana, async (day, ctx) => day.close({ title: "T", results: [{ ...waiting, sending: epochOf(2) }] }, ctx));
+
+	// An older sending's follow, timing out.
+
+	await as(ana, async (day, ctx) =>
+		day.sent({ id: "lazy", outcome: "failed", detail: "No answer", sending: epochOf(1) }, ctx),
+	);
+	assert.deepEqual(await outcome(), ["waiting"]);
+
+	await as(ana, async (day, ctx) =>
+		day.sent({ id: "lazy", outcome: "sent", detail: "Nebula · keys-kb", sending: epochOf(2) }, ctx),
+	);
+	assert.deepEqual(await outcome(), ["sent"]);
 });
 
 it("suggests an open goal done, never makes it done, and takes no suggestion again after Not yet", async () => {

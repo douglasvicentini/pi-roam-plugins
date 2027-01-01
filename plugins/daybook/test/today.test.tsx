@@ -1,12 +1,13 @@
 // Today as a person meets it: goals of their own, ticked done, and a fourth only by swapping an open one out.
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { BACKGROUND_CONTEXT } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT, epochOf } from "@earendil-works/pi-roam/v1";
 import { type ComponentPage, componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import type { ModalRouteProps } from "@earendil-works/pi-roam/v1/web/kit";
 import { waitFor } from "@testing-library/dom";
-import { DayOf, DEFAULT_SETTINGS } from "../contract.ts";
-import { dateAt } from "../src/dates.ts";
+import { DAY_STARTS_AT, DayOf, type Goal } from "../contract.ts";
+import { dateAt, workday } from "../src/dates.ts";
+import { pullEnded } from "../src/suggesting.tsx";
 import { TodayPage } from "../src/today-page.tsx";
 
 function goals(): string[] {
@@ -47,7 +48,7 @@ it("ticks a goal done, and takes a fourth only for one swapped out", async () =>
 
 it("starts the day with the draft's goals, less those left out", async () => {
 	const page = await componentPage();
-	const date = dateAt(new Date(), DEFAULT_SETTINGS.dayStartsAt);
+	const date = dateAt(new Date(), DAY_STARTS_AT);
 	const drafted = ["Get billing #925 green", "Review checkout #1490", "Ask Sam about staging"].map((text, n) => ({
 		id: `g${String(n)}`,
 		text,
@@ -73,7 +74,7 @@ it("starts the day with the draft's goals, less those left out", async () => {
 
 it("says a goal looks done once its request is answered, and leaves it open until the person says so", async () => {
 	const page = await componentPage();
-	const date = dateAt(new Date(), DEFAULT_SETTINGS.dayStartsAt);
+	const date = dateAt(new Date(), DAY_STARTS_AT);
 	const source = { kind: "request", request: "answered-already", title: "Allow the force push?" } as const;
 	await page.host.root(async (ctx) => {
 		const day = await ctx.get(DayOf, { date });
@@ -93,8 +94,9 @@ it("says a goal looks done once its request is answered, and leaves it open unti
 
 it("offers next morning to close a day left open, and closes it", async () => {
 	const page = await componentPage();
-	const today = dateAt(new Date(), DEFAULT_SETTINGS.dayStartsAt);
-	const yesterday = new Date(Date.parse(today) - 24 * 3_600_000).toISOString().slice(0, 10);
+	const today = dateAt(new Date(), DAY_STARTS_AT);
+	// The workday before: Friday on a Monday.
+	const yesterday = workday(today, -1);
 	await page.host.root(async (ctx) => {
 		const day = await ctx.get(DayOf, { date: yesterday });
 		await day.add(
@@ -104,7 +106,7 @@ it("offers next morning to close a day left open, and closes it", async () => {
 	}, BACKGROUND_CONTEXT);
 	page.render(<TodayPage {...({ close: () => undefined } as ModalRouteProps)} />);
 
-	const nudge = await page.screen.findByText("Yesterday wasn't closed: what you learned there waits to be kept.");
+	const nudge = await page.screen.findByText(/wasn't closed: what you learned there waits to be kept\./);
 	await page.user.click(nudge.parentElement?.querySelector("button") as Element);
 	// No session was touched yesterday here: nothing to keep, and the goal not done is dropped without a Desk.
 	await page.screen.findByText("Nothing from today's sessions looks worth keeping.");
@@ -113,5 +115,21 @@ it("offers next morning to close a day left open, and closes it", async () => {
 	await page.screen.findByText("0 of 1 goals · 0 kept");
 	await page.user.click(await page.screen.findByRole("button", { name: "Today" }));
 	await page.loaded();
-	assert.equal(page.screen.queryByText("Yesterday wasn't closed: what you learned there waits to be kept."), null);
+	assert.equal(page.screen.queryByText(/wasn't closed: what you learned there waits to be kept\./), null);
+});
+
+it("says a goal's pull request looks done for a review given after the goal was set, not one asked for again", () => {
+	const url = "https://github.example.com/acme/checkout/pull/1490";
+	const goal: Goal = {
+		id: "review",
+		text: "Review checkout #1490",
+		why: "",
+		source: { kind: "pr", url, title: "retry provisioning" },
+		state: { kind: "open" },
+		addedAt: epochOf(Date.parse("2026-12-31T09:00:00Z")),
+	};
+	const reviewed = (at: string) => [{ url, end: { kind: "reviewed", at } } as const];
+
+	assert.equal(pullEnded(goal, reviewed("2026-12-30T16:00:00Z")), undefined);
+	assert.match(pullEnded(goal, reviewed("2026-12-31T11:00:00Z")) ?? "", /^You reviewed it /);
 });

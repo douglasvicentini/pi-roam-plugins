@@ -38,17 +38,19 @@ todo too.
 
 ## Closing the day
 
-**Close the day** reads the sessions you touched today (their agents' final answers) and the Daybook session names
-the day and proposes what is worth keeping, each where it belongs:
+**Close the day** reads the sessions you touched today (their agents' final answers, however busy a session was; it
+says so when one couldn't be read) and the Daybook session names the day and proposes what is worth keeping, each
+where it belongs:
 
 - **Memory**: the nearest workstream memory of the session it came from (needs Profiles and Workstreams). It is
-  added at the end, and what anyone wrote there meanwhile stays.
+  added at the end, once even if you close the day on two devices, and what anyone wrote there meanwhile stays.
 - **Nebula**: sent by the Daybook session's agent with Nebula's tools when you press **Send to Nebula**; what came of
-  each shows on the Day.
+  each shows on the Day, and one that failed or got no answer can be sent again.
 - **Journal**: a line in the Day's journal.
 
-Keep or leave each, and choose what becomes of each goal not done: back tomorrow, on the Desk, or dropped. After your
-end of day (18:00) Today asks to close it; a day you didn't close is offered the next morning.
+Keep or leave each, and choose what becomes of each goal not done: back the next workday, on the Desk, or dropped.
+After your end of day (18:00) Today asks to close it and its sidebar row shows a dot; a day you didn't close is
+offered the next workday (Friday's on Monday).
 
 ## The journal
 

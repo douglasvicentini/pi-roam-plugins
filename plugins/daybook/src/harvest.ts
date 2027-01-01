@@ -18,13 +18,15 @@ import {
 import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { useHeld, useHost } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useRef } from "react";
-import { type Day, DaybookSession, DEFAULT_SETTINGS, Digests, Drafter, type Learning } from "../contract.ts";
+import { DAY_STARTS_AT, type Day, DaybookSession, Digests, Drafter, type Learning } from "../contract.ts";
 import { dayStart } from "./dates.ts";
 import { MemoryKind } from "./places/contract.ts";
 import type { Send } from "./today-page.tsx";
 
 const DAY_MS = 24 * 3_600_000;
 const SESSIONS_MAX = 40;
+/** The most characters of digests one harvest reads. */
+const HARVEST_MAX = 40_000;
 
 const SESSIONS = { under: PI_WORKSPACE, kind: SessionWorkspace.name, containers: false, makes: "", activity: true };
 const LIST = ["list"] as const;
@@ -53,6 +55,7 @@ export function useHarvest(day: Day, send: Send): () => void {
 		}
 	};
 
+	// One left by a page that closed starts again only from its button: it may still be coming.
 	useEffect(() => {
 		if (day.harvest === null && rows !== undefined && !started.current) {
 			started.current = true;
@@ -71,11 +74,11 @@ async function harvestDay(day: Day, again: boolean, rows: readonly SessionRow[],
 	}
 
 	try {
-		const since = dayStart(day.date, DEFAULT_SETTINGS.dayStartsAt);
+		const since = dayStart(day.date, DAY_STARTS_AT);
 		const candidates = rows.filter(({ activity }) => activity !== undefined && activity.touchedAt >= since);
 
 		if (candidates.length === 0) {
-			await send.putHarvest({ title: "", items: [] }, ctx);
+			await send.putHarvest({ title: "", items: [], unread: 0 }, ctx);
 
 			return;
 		}
@@ -86,19 +89,25 @@ async function harvestDay(day: Day, again: boolean, rows: readonly SessionRow[],
 			.sort((a, b) => (b.activity?.touchedAt ?? 0) - (a.activity?.touchedAt ?? 0))
 			.slice(0, SESSIONS_MAX);
 		const sessions = touched.map(({ workspace }) => workspace as SessionId);
-		const digests = await (await ctx.get(Digests, {})).of(
+		const { digests, unread } = await (await ctx.get(Digests, {})).of(
 			{ sessions, since: epochOf(since), until: epochOf(since + DAY_MS) },
 			ctx,
 		);
+		let room = HARVEST_MAX;
+		// The newest sessions first, until the harvest holds as much as it reads.
 		const read = digests.flatMap(({ session, text }) => {
 			const row = touched.find(({ workspace }) => workspace === session);
+			const digest = room > 0 ? text.slice(-room) : "";
+			room -= digest.length;
 
-			return row === undefined ? [] : [{ session, name: row.name, place: placeOf(row), digest: text, row }];
+			return row === undefined || digest === ""
+				? []
+				: [{ session, name: row.name, place: placeOf(row), digest, row }];
 		});
 		const goals = day.goals.map(({ text, state }) => ({ text, done: state.kind === "done" }));
 
 		if (read.length === 0) {
-			await send.putHarvest({ title: "", items: [] }, ctx);
+			await send.putHarvest({ title: "", items: [], unread }, ctx);
 
 			return;
 		}
@@ -134,7 +143,7 @@ async function harvestDay(day: Day, again: boolean, rows: readonly SessionRow[],
 			}),
 		);
 
-		await send.putHarvest({ title: written.title, items }, ctx);
+		await send.putHarvest({ title: written.title, items, unread }, ctx);
 	} catch (error) {
 		await send.putHarvest({ error: String(error).slice(0, 1000) || "The harvest failed." }, ctx);
 	}

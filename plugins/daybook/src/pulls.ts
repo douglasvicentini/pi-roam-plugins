@@ -1,5 +1,5 @@
-// Serves `Pulls`: what `gh` on this machine says, for the machine's owner. Every host is asked at once and shows as
-// it answers, so one slow or failing host holds up none of the others.
+// Serves `Pulls`: what `gh` on this machine says, for the machine's owner, and `PullEnds`, how pull requests ended.
+// Every host is asked at once and shows as it answers, so one slow or failing host holds up none of the others.
 import {
 	allow,
 	type Ctx,
@@ -11,7 +11,7 @@ import {
 	type PiRoamPrincipal,
 } from "@earendil-works/pi-roam/v1";
 import { People } from "@earendil-works/pi-roam/v1/server";
-import { type HostPulls, type PullEnd, Pulls, type PullsRead } from "../contract.ts";
+import { type HostPulls, type PullEnd, PullEnds, Pulls, type PullsRead } from "../contract.ts";
 import { endsOn, pullsOn, signedInHosts } from "./github.ts";
 
 /** How long what a host said is shown again without asking it. */
@@ -59,19 +59,26 @@ export function servePulls(host: FacetHost<PiRoamPrincipal>): void {
 			return {
 				pulls: self.derive([pulls], ([read]) => read),
 				refresh: async (_args, ctx) => ask(ctx, true),
-				ends: async ({ urls }, ctx) => {
-					const owner = await (await ctx.get(People, {})).owner({}, ctx);
-
-					return owner.person === person ? endsOf(urls) : urls.map((url) => ({ url, end: null }));
-				},
 			};
 		},
-		{
-			admit: (_params, principal) =>
-				constant(principal.kind === "person" ? allow({ person: principal.person }) : deny("for people only")),
-		},
+		{ admit },
+	);
+
+	host.serve(
+		PullEnds,
+		(_params, _principal, { person }, _self) => ({
+			of: async ({ urls }, ctx) => {
+				const owner = await (await ctx.get(People, {})).owner({}, ctx);
+
+				return owner.person === person ? endsOf(urls) : urls.map((url) => ({ url, end: null }));
+			},
+		}),
+		{ admit },
 	);
 }
+
+const admit = (_params: unknown, principal: PiRoamPrincipal) =>
+	constant(principal.kind === "person" ? allow({ person: principal.person }) : deny("for people only"));
 
 async function askAll(show: (read: PullsRead) => void): Promise<void> {
 	let hosts: HostPulls[];

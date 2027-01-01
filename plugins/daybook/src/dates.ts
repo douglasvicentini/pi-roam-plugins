@@ -17,3 +17,16 @@ export function dayStart(date: string, startsAt: number): number {
 
 	return new Date(year, month - 1, day, 0, startsAt).getTime();
 }
+
+const DAY_MS = 24 * 60 * MINUTE_MS;
+
+/** The workday `step` days before (-1) or after (1) `date`, past a weekend: Friday before a Monday. */
+export function workday(date: string, step: -1 | 1): string {
+	let at = Date.parse(date) + step * DAY_MS;
+
+	while ([0, 6].includes(new Date(at).getUTCDay())) {
+		at += step * DAY_MS;
+	}
+
+	return new Date(at).toISOString().slice(0, 10);
+}

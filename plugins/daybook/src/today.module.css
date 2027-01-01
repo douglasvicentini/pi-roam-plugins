@@ -113,35 +113,15 @@
 	gap: 6px;
 }
 
-.editing input,
-.write input {
+.field {
 	flex: 1;
 	min-inline-size: 0;
-	padding: 0;
-	border: 0;
-	outline: 0;
-	background: none;
-	color: inherit;
-	font: inherit;
 }
 
 .write {
 	display: flex;
 	align-items: center;
 	gap: 6px;
-	padding-inline: 14px 6px;
-	min-block-size: 40px;
-	border: 1px solid var(--semantic-color-border-secondary);
-	border-radius: var(--semantic-dimension-radius-small);
-	background: var(--semantic-color-background-surface);
-}
-
-.write:focus-within {
-	border-color: var(--semantic-color-text-information);
-}
-
-.write input::placeholder {
-	color: var(--semantic-color-text-secondary);
 }
 
 .tick {
@@ -216,18 +196,10 @@
 
 .choice {
 	display: flex;
-	align-items: flex-start;
+	align-items: center;
 	gap: 10px;
 	padding-block: 6px;
 	cursor: pointer;
-}
-
-.hidden {
-	position: absolute;
-	overflow: hidden;
-	inline-size: 1px;
-	block-size: 1px;
-	clip-path: inset(50%);
 }
 
 .acts {
@@ -257,6 +229,14 @@
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-secondary);
 	font-variant-numeric: tabular-nums;
+}
+
+.railDot {
+	flex: none;
+	inline-size: 8px;
+	block-size: 8px;
+	border-radius: 50%;
+	background: var(--semantic-color-text-warning);
 }
 
 .railGoals {
@@ -465,7 +445,6 @@
 	font: var(--semantic-typography-ui-secondary);
 }
 
-.titleBox input,
 .titleBox strong {
 	padding: 0;
 	border: 0;
@@ -477,7 +456,7 @@
 	font-weight: var(--semantic-font-weight-ui-emphasis);
 }
 
-.choices[role="radiogroup"] {
+.choices.inline {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 4px;

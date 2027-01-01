@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT, type Ctx } from "@earendil-works/pi-roam/v1";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
-import { DayOf, DEFAULT_SETTINGS } from "../contract.ts";
+import { DAY_STARTS_AT, DayOf } from "../contract.ts";
 import { dateAt } from "../src/dates.ts";
 import { JournalView } from "../src/journal.tsx";
 
@@ -41,7 +41,7 @@ async function seed(ctx: Ctx, date: string, title: string, goals: number, done: 
 
 it("shades each Day by what it got done, wraps up the week, and lists the Days by title", async () => {
 	const page = await componentPage();
-	const today = dateAt(new Date(), DEFAULT_SETTINGS.dayStartsAt);
+	const today = dateAt(new Date(), DAY_STARTS_AT);
 	const monday = plusDays(today, -((new Date(Date.parse(today)).getUTCDay() + 6) % 7));
 	const lastWeek = plusDays(monday, -7);
 	await page.host.root(async (ctx) => {

@@ -14,6 +14,7 @@ import {
 	eq,
 	type FacetHost,
 	gte,
+	int,
 	invalid,
 	json,
 	lte,
@@ -33,17 +34,18 @@ import {
 import { People, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import {
 	AgentDay,
+	DAY_STARTS_AT,
 	Day,
 	DaybookSession,
 	DayDate,
 	DayOf,
 	type DaySummary,
-	DEFAULT_SETTINGS,
-	DRAFT_MS,
 	Draft,
 	GOALS_MAX,
 	Goal,
 	Harvest,
+	isNebulaDue,
+	isStale,
 	JOURNAL_DAYS,
 	Journal,
 	JournalLine,
@@ -53,7 +55,7 @@ import {
 } from "../contract.ts";
 import { daybookPlugin } from "../plugin.ts";
 import { dateAt } from "./dates.ts";
-import { sendToNebula } from "./nebula.ts";
+import { type SentResult, sendToNebula } from "./nebula.ts";
 
 const Key = { person: PersonId, date: DayDate };
 // A table column can't hold a pattern: the remote's params check the date.
@@ -105,12 +107,15 @@ const DayStore = daybookPlugin.local("day-store", {
 		takeDraft: method(obj({ ...Key, ids: arr(Id) })),
 		startHarvest: method(obj({ ...Key, again: bool() }), bool()),
 		putHarvest: method(
-			obj({ ...Key, put: union([obj({ title: str(), items: arr(Learning) }), obj({ error: Text })]) }),
+			obj({
+				...Key,
+				put: union([obj({ title: str(), items: arr(Learning), unread: int({ min: 0 }) }), obj({ error: Text })]),
+			}),
 		),
 		close: method(obj({ ...Key, title: str(), results: arr(Result) })),
-		sent: method(obj({ ...Key, id: Id, outcome: oneOf("sent", "failed"), detail: str() })),
-		/** Marks the learnings `ids` that wait for Nebula as being sent. */
-		sending: method(obj({ ...Key, ids: arr(Id) })),
+		sent: method(obj({ ...Key, id: Id, outcome: oneOf("sent", "failed"), detail: str(), sending: EpochMs })),
+		/** Marks the learnings `ids` due for Nebula as being sent from `at`. */
+		sending: method(obj({ ...Key, ids: arr(Id), at: EpochMs })),
 	},
 });
 
@@ -202,9 +207,8 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 				self.tx(async (tx) => {
 					const day = await read(tx, key);
 					const now = epochNow();
-					const isWriting = day.draft?.kind === "drafting" && now - day.draft.at < DRAFT_MS;
 
-					if (isWriting || !(again || day.draft === null)) {
+					if (!mayDraft(day.draft, again, now)) {
 						return false;
 					}
 
@@ -244,7 +248,11 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 							({ id }) => ids.includes(id) && !day.goals.some((g) => g.id === id),
 						);
 						const room = Math.max(0, GOALS_MAX - day.goals.length);
-						const goals = [...day.goals, ...taken.slice(0, room).map((goal) => ({ ...goal, state: OPEN }))];
+						const addedAt = epochNow();
+						const goals = [
+							...day.goals,
+							...taken.slice(0, room).map((goal) => ({ ...goal, state: OPEN, addedAt })),
+						];
 
 						return { ...day, goals, draft: { kind: "taken", at: epochNow() } };
 					},
@@ -254,10 +262,8 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 				self.tx(async (tx) => {
 					const day = await read(tx, key);
 					const now = epochNow();
-					const { harvest } = day;
-					const isWriting = harvest?.kind === "harvesting" && now - harvest.at < DRAFT_MS;
 
-					if (isWriting || harvest?.kind === "kept" || !(again || harvest === null)) {
+					if (!mayHarvest(day.harvest, again, now)) {
 						return false;
 					}
 
@@ -279,7 +285,7 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 							...day,
 							harvest:
 								"items" in came
-									? { kind: "ready", at, title: came.title, items: came.items }
+									? { kind: "ready", at, title: came.title, items: came.items, unread: came.unread }
 									: { kind: "failed", at, error: came.error },
 						};
 					},
@@ -313,7 +319,7 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 					},
 					ctx,
 				),
-			sending: async ({ ids, ...key }, ctx) =>
+			sending: async ({ ids, at, ...key }, ctx) =>
 				update(
 					key,
 					(day) =>
@@ -323,8 +329,8 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 									harvest: {
 										...day.harvest,
 										results: day.harvest.results.map((result) =>
-											ids.includes(result.id) && result.outcome === "waiting"
-												? { ...result, detail: SENDING }
+											ids.includes(result.id) && isNebulaDue(result, at)
+												? { ...result, outcome: "waiting", detail: SENDING, sending: at }
 												: result,
 										),
 									},
@@ -332,7 +338,7 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 							: day,
 					ctx,
 				),
-			sent: async ({ id, outcome, detail, ...key }, ctx) =>
+			sent: async ({ id, outcome, detail, sending, ...key }, ctx) =>
 				update(
 					key,
 					(day) =>
@@ -342,7 +348,7 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 									harvest: {
 										...day.harvest,
 										results: day.harvest.results.map((result) =>
-											result.id === id && result.outcome === "waiting"
+											result.id === id && result.outcome === "waiting" && result.sending === sending
 												? { ...result, outcome, detail }
 												: result,
 										),
@@ -381,35 +387,45 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 				startHarvest: async ({ again }, ctx) => store.startHarvest({ ...key, again }, ctx),
 				putHarvest: async (put, ctx) => store.putHarvest({ ...key, put }, ctx),
 				close: async ({ title, results }, ctx) => store.close({ ...key, title, results }, ctx),
-				sent: async ({ id, outcome, detail }, ctx) => store.sent({ ...key, id, outcome, detail }, ctx),
+				sent: async ({ id, outcome, detail, sending }, ctx) =>
+					store.sent({ ...key, id, outcome, detail, sending }, ctx),
 				toNebula: async (_args, ctx) => {
 					const day = await store.day(key, ctx);
+					const at = epochNow();
 					const learnings =
-						day.harvest?.kind === "kept"
-							? day.harvest.results.filter(
-									({ target, outcome, detail }) =>
-										target === "nebula" && outcome === "waiting" && detail !== SENDING,
-								)
-							: [];
+						day.harvest?.kind === "kept" ? day.harvest.results.filter((result) => isNebulaDue(result, at)) : [];
 
 					if (learnings.length === 0) {
 						return 0;
 					}
 
 					const session = await (await ctx.get(DaybookSession, {})).ensure({}, ctx);
-					await store.sending({ ...key, ids: learnings.map(({ id }) => id) }, ctx);
-					await sendToNebula(
-						runtime.value,
-						{ person: { person, name }, session, date, learnings },
-						async (results, root) => {
-							const rows = await root.get(DayStore, {});
+					const report = async (results: readonly SentResult[], on: Ctx) => {
+						const rows = await on.get(DayStore, {});
 
-							for (const result of results) {
-								await rows.sent({ ...key, ...result }, root);
-							}
-						},
-						ctx,
-					);
+						for (const result of results) {
+							await rows.sent({ ...key, ...result, sending: at }, on);
+						}
+					};
+
+					await store.sending({ ...key, ids: learnings.map(({ id }) => id), at }, ctx);
+
+					try {
+						await sendToNebula(
+							runtime.value,
+							{ person: { person, name }, session, date, at, learnings },
+							report,
+							ctx,
+						);
+					} catch (error) {
+						// Not asked: each is to send again.
+						const detail = String(error).slice(0, 1000);
+						await report(
+							learnings.map(({ id }) => ({ id, outcome: "failed", detail })),
+							ctx,
+						);
+						throw error;
+					}
 
 					return learnings.length;
 				},
@@ -420,6 +436,21 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 				constant(principal.kind === "person" ? allow({ person: principal.person }) : deny("a Day is a person's")),
 		},
 	);
+}
+
+/**
+ * Whether a draft may start at `now`: the first, one asked `again`, or one left by a page that closed (taken too long
+ * to still come); never while one is written.
+ */
+export function mayDraft(draft: Draft | null, again: boolean, now: number): boolean {
+	return draft?.kind === "drafting" ? isStale(draft.at, now) : again || draft === null;
+}
+
+/** Whether a harvest may start at `now`, as `mayDraft` says, and never once the Day is closed. */
+export function mayHarvest(harvest: Harvest | null, again: boolean, now: number): boolean {
+	return harvest?.kind === "harvesting"
+		? isStale(harvest.at, now)
+		: harvest?.kind !== "kept" && (again || harvest === null);
 }
 
 const OPEN = { kind: "open" } as const;
@@ -447,7 +478,7 @@ function added(goals: readonly Goal[], goal: NewGoal, swapOut: string | null): G
 		throw invalid("args", "a done goal stays on its day");
 	}
 
-	const fresh: Goal = { ...goal, state: OPEN };
+	const fresh: Goal = { ...goal, state: OPEN, addedAt: epochNow() };
 
 	if (out !== undefined) {
 		return goals.map((g) => (g === out ? fresh : g));
@@ -476,7 +507,7 @@ export function serveAgentDays(host: FacetHost<PiRoamPrincipal>): void {
 					ctx,
 				);
 
-				return seen === null ? undefined : { person, date: dateAt(new Date(), DEFAULT_SETTINGS.dayStartsAt) };
+				return seen === null ? undefined : { person, date: dateAt(new Date(), DAY_STARTS_AT) };
 			};
 
 			return {

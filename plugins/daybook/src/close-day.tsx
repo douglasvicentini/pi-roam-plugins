@@ -1,28 +1,40 @@
 // Closing a Day: the model's title and what it proposes to keep, each with where it goes, what becomes of the goals not
 // done, and once closed, where each learning went.
-import { Button, Checkbox } from "@earendil-works/elanor-react";
+import { Button, Checkbox, Input } from "@earendil-works/elanor-react";
 import {
 	ArrowBackIcon,
 	CheckIcon,
 	ErrorIcon,
 	ErrorLine,
 	NotAvailable,
+	plugin,
 	RefreshIcon,
 	useAction,
 	useHeld,
 	useHost,
 	useMessages,
+	usePageSlot,
 } from "@earendil-works/pi-roam/v1/web";
-import { type ReactNode, useState } from "react";
-import { type Day, DayOf, type Harvest, type Learning, type Target } from "../contract.ts";
+import type { ReactNode } from "react";
+import { type Day, DayOf, type Harvest, isNebulaDue, isStale, type Learning, type Target } from "../contract.ts";
 import { messages } from "../messages.ts";
-import { useDesk } from "./day-here.ts";
+import { daybookPlugin } from "../plugin.ts";
+import { Choices } from "./choices.tsx";
+import { useDesk, useMinute } from "./day-here.ts";
 import { useHarvest } from "./harvest.ts";
 import { type Carry, closeDay } from "./keeping.ts";
 import styles from "./today.module.css";
 import type { Send } from "./today-page.tsx";
 
 const DAY = ["day"] as const;
+
+// What the person chose while closing a Day, by its date: a plugin reload draws the page again from nothing.
+const CloseChoices = plugin(daybookPlugin.name).pageSlot<{
+	readonly title: string | null;
+	readonly left: readonly string[];
+	readonly targets: { readonly [id: string]: Target };
+	readonly carry: { readonly [id: string]: Carry };
+}>("close-choices", { initial: { title: null, left: [], targets: {}, carry: {} } });
 
 /** Closing the Day of `date`; `back` returns to Today. */
 export function CloseDay({ date, back }: { readonly date: string; readonly back: () => void }): ReactNode {
@@ -46,6 +58,7 @@ export function CloseDay({ date, back }: { readonly date: string; readonly back:
 function Closing({ day, send }: { readonly day: Day; readonly send: Send }): ReactNode {
 	const { t } = useMessages(messages);
 	const again = useHarvest(day, send);
+	const now = useMinute();
 	const { harvest } = day;
 
 	if (harvest === null || harvest.kind === "harvesting") {
@@ -54,6 +67,13 @@ function Closing({ day, send }: { readonly day: Day; readonly send: Send }): Rea
 				<div className={styles["sectionHead"]}>
 					<h3>{t("harvesting")}</h3>
 				</div>
+				{harvest !== null && isStale(harvest.at, now) ? (
+					<div className={styles["acts"]}>
+						<Button hierarchy="secondary" iconStart={<RefreshIcon />} onClick={again}>
+							{t("harvestAgain")}
+						</Button>
+					</div>
+				) : null}
 				{[1, 2, 3].map((n) => (
 					<div className={styles["goal"]} key={n}>
 						<div className={styles["said"]}>
@@ -82,7 +102,7 @@ function Closing({ day, send }: { readonly day: Day; readonly send: Send }): Rea
 	return harvest.kind === "kept" ? (
 		<Closed day={day} harvest={harvest} send={send} />
 	) : (
-		<Choose day={day} harvest={harvest} send={send} />
+		<Choose again={again} day={day} harvest={harvest} send={send} />
 	);
 }
 
@@ -90,17 +110,24 @@ interface ChooseProps {
 	readonly day: Day;
 	readonly harvest: Extract<Harvest, { kind: "ready" }>;
 	readonly send: Send;
+	readonly again: () => void;
 }
 
-function Choose({ day, harvest, send }: ChooseProps): ReactNode {
+function Choose({ day, harvest, send, again }: ChooseProps): ReactNode {
 	const { t } = useMessages(messages);
 	const desk = useDesk();
 	const host = useHost();
 	const closing = useAction();
-	const [title, setTitle] = useState(harvest.title);
-	const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
-	const [targets, setTargets] = useState<ReadonlyMap<string, Target>>(new Map());
-	const [carry, setCarry] = useState<ReadonlyMap<string, Carry>>(new Map());
+	const [choices, setChoices] = usePageSlot(CloseChoices, day.date);
+	const title = choices.title ?? harvest.title;
+	const left = new Set(choices.left);
+	const targets = new Map(Object.entries(choices.targets));
+	const carry = new Map(Object.entries(choices.carry));
+	const setTitle = (next: string) => setChoices({ ...choices, title: next });
+	const setLeft = (next: ReadonlySet<string>) => setChoices({ ...choices, left: [...next] });
+	const setTargets = (next: ReadonlyMap<string, Target>) =>
+		setChoices({ ...choices, targets: Object.fromEntries(next) });
+	const setCarry = (next: ReadonlyMap<string, Carry>) => setChoices({ ...choices, carry: Object.fromEntries(next) });
 	const open = day.goals.filter(({ state }) => state.kind !== "done");
 	const done = day.goals.length - open.length;
 	const kept = harvest.items
@@ -111,7 +138,7 @@ function Choose({ day, harvest, send }: ChooseProps): ReactNode {
 		<>
 			<section aria-label={t("dayTitle")} className={styles["titleBox"]}>
 				<small>{t("dayTitle")}</small>
-				<input
+				<Input
 					aria-label={t("dayTitle")}
 					data-day-title=""
 					maxLength={200}
@@ -137,26 +164,18 @@ function Choose({ day, harvest, send }: ChooseProps): ReactNode {
 								{desk === undefined ? (
 									<small>{t("dropped")}</small>
 								) : (
-									<div
-										className={styles["choices"]}
-										role="radiogroup"
-										aria-label={t("whatBecomes", goal.text)}
-									>
-										{(["tomorrow", "desk", "drop"] as const).map((each) => (
-											<Button
-												aria-checked={(carry.get(goal.id) ?? "tomorrow") === each}
-												density="compact"
-												hierarchy={(carry.get(goal.id) ?? "tomorrow") === each ? "secondary" : "tertiary"}
-												key={each}
-												onClick={() => {
-													setCarry(new Map([...carry, [goal.id, each]]));
-												}}
-												role="radio"
-											>
-												{t(each)}
-											</Button>
-										))}
-									</div>
+									<Choices
+										choices={(["tomorrow", "desk", "drop"] as const).map((each) => ({
+											value: each,
+											label: t(each),
+										}))}
+										inline
+										label={t("whatBecomes", goal.text)}
+										onChange={(each) => {
+											setCarry(new Map([...carry, [goal.id, each]]));
+										}}
+										value={carry.get(goal.id) ?? "tomorrow"}
+									/>
 								)}
 							</li>
 						))}
@@ -168,6 +187,14 @@ function Choose({ day, harvest, send }: ChooseProps): ReactNode {
 					<h3>{t("learnings")}</h3>
 					<small>{t("keptCount", kept.length, harvest.items.length)}</small>
 				</div>
+				{(harvest.unread ?? 0) > 0 ? (
+					<div className={styles["acts"]} data-unread="">
+						<ErrorLine text={t("unread", harvest.unread ?? 0)} />
+						<Button hierarchy="secondary" iconStart={<RefreshIcon />} onClick={again}>
+							{t("harvestAgain")}
+						</Button>
+					</div>
+				) : null}
 				{harvest.items.length === 0 ? <p className={styles["empty"]}>{t("nothingLearned")}</p> : null}
 				<ul className={styles["list"]}>
 					{harvest.items.map((item) => (
@@ -241,25 +268,20 @@ function LearningRow({ item, isKept, target, keep, to }: LearningRowProps): Reac
 			<div className={styles["said"]}>
 				<p className={styles["what"]}>{item.text}</p>
 				{item.sessionName === "" ? null : <small>{t("fromSession", item.sessionName)}</small>}
-				<div className={styles["choices"]} role="radiogroup" aria-label={t("whereTo", item.text.slice(0, 80))}>
-					{targets.map((each) => (
-						<Button
-							aria-checked={target === each}
-							density="compact"
-							disabled={!isKept}
-							hierarchy={target === each ? "secondary" : "tertiary"}
-							key={each}
-							onClick={() => {
-								to(each);
-							}}
-							role="radio"
-						>
-							{each === "memory"
+				<Choices
+					choices={targets.map((each) => ({
+						value: each,
+						label:
+							each === "memory"
 								? t("toMemory", item.memory?.name ?? "")
-								: t(each === "nebula" ? "toNebula" : "toJournal")}
-						</Button>
-					))}
-				</div>
+								: t(each === "nebula" ? "toNebula" : "toJournal"),
+					}))}
+					disabled={!isKept}
+					inline
+					label={t("whereTo", item.text.slice(0, 80))}
+					onChange={to}
+					value={target}
+				/>
 			</div>
 		</li>
 	);
@@ -274,9 +296,8 @@ interface ClosedProps {
 function Closed({ day, harvest, send }: ClosedProps): ReactNode {
 	const { t } = useMessages(messages);
 	const sending = useAction();
-	const toNebula = harvest.results.filter(
-		({ target, outcome, detail }) => target === "nebula" && outcome === "waiting" && detail === "Nebula",
-	);
+	const now = useMinute();
+	const toNebula = harvest.results.filter((result) => isNebulaDue(result, now));
 	const done = day.goals.filter(({ state }) => state.kind === "done").length;
 
 	return (

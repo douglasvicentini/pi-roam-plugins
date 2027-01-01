@@ -1,6 +1,6 @@
 // Today over whatever page shows: the Day's goals, at most three, a goal of one's own (a fourth swaps one out to the
 // Desk), and the journal.
-import { Button, Checkbox, IconButton, Modal } from "@earendil-works/elanor-react";
+import { Button, Checkbox, IconButton, Input, Modal } from "@earendil-works/elanor-react";
 import { type Context, uuidv7 } from "@earendil-works/pi-roam/v1";
 import {
 	AddIcon,
@@ -30,19 +30,22 @@ import {
 import { type ModalRouteProps, useOverlayCommandScope } from "@earendil-works/pi-roam/v1/web/kit";
 import { type ReactNode, useState } from "react";
 import {
+	DAY_ENDS_AT,
 	type Day,
 	DayOf,
-	DEFAULT_SETTINGS,
 	type Draft,
 	GOALS_MAX,
 	type Goal,
+	isStale,
 	type NewGoal,
 	type Source,
 } from "../contract.ts";
 import { messages } from "../messages.ts";
 import { daybookPlugin } from "../plugin.ts";
+import { Choices } from "./choices.tsx";
 import { CloseDay, CloseNudge } from "./close-day.tsx";
-import { useDesk, useToday } from "./day-here.ts";
+import { workday } from "./dates.ts";
+import { useDesk, useMinute, usePastEnd, useToday } from "./day-here.ts";
 import { useFollowUps } from "./follow-ups.ts";
 import { JournalView } from "./journal.tsx";
 import { useMorningDraft } from "./morning.ts";
@@ -57,6 +60,9 @@ export const TodayModalRoute = page.modalRoute("today");
 // Drafts survive a plugin reload, which draws the page again from nothing.
 const GoalDraft = page.pageSlot<string>("goal-draft", { initial: "" });
 const LineDraft = page.pageSlot<string>("line-draft", { initial: "" });
+// The draft's goals left out, by the Day's date; a goal's text being edited, by the date and its id.
+const DraftLeft = page.pageSlot<readonly string[]>("draft-left", { initial: [] });
+const GoalEditing = page.pageSlot<string | null>("goal-editing", { initial: null });
 
 export type Send = Extract<ReturnType<typeof useToday>, { kind: "ready" }>["held"]["plain"];
 
@@ -143,16 +149,16 @@ function Body(): ReactNode {
 
 const DAY = ["day"] as const;
 const DAY_MS = 24 * 3_600_000;
+const WEEKDAY = { weekday: "long", timeZone: "UTC" } as const;
 const FRIDAY = 5;
 
 /** The reminder that the Day before wasn't closed, with its goals or journal, or that today is past its end. */
 function Nudges({ day, close }: { readonly day: Day; readonly close: (date: string) => void }): ReactNode {
 	const { t } = useMessages(messages);
-	const yesterday = new Date(Date.parse(day.date) - DAY_MS).toISOString().slice(0, 10);
+	const yesterday = workday(day.date, -1);
 	const before = useHeld(DayOf, { date: yesterday }, DAY);
 	const last = before.kind === "ready" ? before.held.data.day : undefined;
-	const now = new Date();
-	const isLate = now.getHours() * 60 + now.getMinutes() >= DEFAULT_SETTINGS.dayEndsAt;
+	const isLate = usePastEnd();
 
 	return (
 		<>
@@ -161,7 +167,11 @@ function Nudges({ day, close }: { readonly day: Day; readonly close: (date: stri
 					onClose={() => {
 						close(yesterday);
 					}}
-					text={t("yesterdayOpen")}
+					text={
+						Date.parse(day.date) - Date.parse(yesterday) > DAY_MS
+							? t("dayOpen", new Date(Date.parse(yesterday)).toLocaleDateString(undefined, WEEKDAY))
+							: t("yesterdayOpen")
+					}
 				/>
 			) : null}
 			{isLate && day.closedAt === null && day.goals.length > 0 ? (
@@ -169,7 +179,7 @@ function Nudges({ day, close }: { readonly day: Day; readonly close: (date: stri
 					onClose={() => {
 						close(day.date);
 					}}
-					text={t("pastEnd", hourOf(DEFAULT_SETTINGS.dayEndsAt))}
+					text={t("pastEnd", hourOf(DAY_ENDS_AT))}
 				/>
 			) : null}
 		</>
@@ -211,7 +221,13 @@ function Ready({ day, send, close, journal }: ReadyProps): ReactNode {
 		<div className={styles["page"]} data-today="">
 			<Nudges close={close} day={day} />
 			{day.draft === null || day.draft.kind === "taken" ? null : (
-				<DraftSection again={draftAgain} draft={day.draft} hasGoals={day.goals.length > 0} send={send} />
+				<DraftSection
+					again={draftAgain}
+					date={day.date}
+					draft={day.draft}
+					hasGoals={day.goals.length > 0}
+					send={send}
+				/>
 			)}
 			<section aria-label={t("goals")} className={styles["section"]}>
 				<div className={styles["sectionHead"]}>
@@ -223,7 +239,7 @@ function Ready({ day, send, close, journal }: ReadyProps): ReactNode {
 				) : null}
 				<ul className={styles["list"]}>
 					{day.goals.map((goal) => (
-						<GoalRow goal={goal} key={goal.id} send={send} />
+						<GoalRow date={day.date} goal={goal} key={goal.id} send={send} />
 					))}
 				</ul>
 				{swapping === undefined ? (
@@ -272,6 +288,7 @@ function Ready({ day, send, close, journal }: ReadyProps): ReactNode {
 }
 
 interface DraftProps {
+	readonly date: string;
 	readonly draft: Exclude<Draft, { kind: "taken" }>;
 	readonly hasGoals: boolean;
 	readonly send: Send;
@@ -279,10 +296,12 @@ interface DraftProps {
 }
 
 /** The model's draft of today's goals: being written, ready to take, or failed. */
-function DraftSection({ draft, hasGoals, send, again }: DraftProps): ReactNode {
+function DraftSection({ date, draft, hasGoals, send, again }: DraftProps): ReactNode {
 	const { t } = useMessages(messages);
 	const taking = useAction();
-	const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
+	const now = useMinute();
+	const [leftOut, setLeftOut] = usePageSlot(DraftLeft, date);
+	const left = new Set(leftOut);
 
 	if (draft.kind === "drafting") {
 		return (
@@ -290,6 +309,13 @@ function DraftSection({ draft, hasGoals, send, again }: DraftProps): ReactNode {
 				<div className={styles["sectionHead"]}>
 					<h3>{t("drafting")}</h3>
 				</div>
+				{isStale(draft.at, now) ? (
+					<div className={styles["acts"]}>
+						<Button hierarchy="secondary" iconStart={<RefreshIcon />} onClick={again}>
+							{t("draftAgain")}
+						</Button>
+					</div>
+				) : null}
 				{[1, 2, 3].map((n) => (
 					<div className={styles["goal"]} key={n}>
 						<span className={styles["number"]}>{n}</span>
@@ -345,7 +371,7 @@ function DraftSection({ draft, hasGoals, send, again }: DraftProps): ReactNode {
 							density="compact"
 							hierarchy="tertiary"
 							onClick={() => {
-								setLeft(new Set([...left, goal.id]));
+								setLeftOut([...leftOut, goal.id]);
 							}}
 						>
 							<CloseIcon />
@@ -373,12 +399,15 @@ function DraftSection({ draft, hasGoals, send, again }: DraftProps): ReactNode {
 	);
 }
 
-function GoalRow({ goal, send }: { readonly goal: Goal; readonly send: Send }): ReactNode {
+function GoalRow({ date, goal, send }: { readonly date: string; readonly goal: Goal; readonly send: Send }): ReactNode {
 	const { t } = useMessages(messages);
 	const acting = useAction();
 	const menu = usePopup();
 	const desk = useDesk();
-	const [editing, setEditing] = useState<string | undefined>(undefined);
+	// A goal's id is its follow-up's, the same on another Day: the edit is this Day's.
+	const [edited, setEdited] = usePageSlot(GoalEditing, `${date}:${goal.id}`);
+	const editing = edited ?? undefined;
+	const setEditing = (next: string | undefined) => setEdited(next ?? null);
 	const { id, text, why, state, source } = goal;
 	const act = (change: (context: Context) => Promise<null>) => void acting.run(change);
 
@@ -423,8 +452,9 @@ function GoalRow({ goal, send }: { readonly goal: Goal; readonly send: Send }): 
 							setEditing(undefined);
 						}}
 					>
-						<input
+						<Input
 							aria-label={t("edit")}
+							className={styles["field"]}
 							maxLength={1000}
 							onChange={(event) => {
 								setEditing(event.currentTarget.value);
@@ -539,8 +569,9 @@ function WriteGoal({ offer, isAdding, error }: WriteGoalProps): ReactNode {
 			}}
 		>
 			<div className={styles["write"]}>
-				<input
+				<Input
 					aria-label={t("writeGoal")}
+					className={styles["field"]}
 					data-today-write=""
 					maxLength={1000}
 					onChange={(event) => {
@@ -581,8 +612,14 @@ function Swap({ goal, goals, send, onEnd }: SwapProps): ReactNode {
 		}
 
 		const done = await swapping.run(async (context) => {
-			// On the Desk first: the same id again keeps it once, so a retry after a failed swap loses nothing.
-			await desk?.keep({ id: `daybook-${leaving.id}`, drawer: "todo", parts: [leaving.text], from: null }, context);
+			// On the Desk first: the same id again keeps it once, so a retry after a failed swap loses nothing. A goal from
+			// the Desk is that todo, still there.
+			if (leaving.source?.kind !== "desk") {
+				await desk?.keep(
+					{ id: `daybook-${leaving.id}`, drawer: "todo", parts: [leaving.text], from: null },
+					context,
+				);
+			}
 
 			return send.add({ goal, swapOut: leaving.id }, context);
 		});
@@ -600,22 +637,12 @@ function Swap({ goal, goals, send, onEnd }: SwapProps): ReactNode {
 				{goal.text}
 			</p>
 			<small>{t(desk === undefined ? "pickSwapNoDesk" : "pickSwap")}</small>
-			<fieldset className={styles["choices"]}>
-				<legend className={styles["hidden"]}>{t("pickSwap")}</legend>
-				{open.map(({ id, text }) => (
-					<label className={styles["choice"]} key={id}>
-						<input
-							checked={out === id}
-							name="swap-out"
-							onChange={() => {
-								setOut(id);
-							}}
-							type="radio"
-						/>
-						<span>{text}</span>
-					</label>
-				))}
-			</fieldset>
+			<Choices
+				choices={open.map(({ id, text }) => ({ value: id, label: text }))}
+				label={t("pickSwap")}
+				onChange={setOut}
+				value={out}
+			/>
 			<ErrorLine text={swapping.error} />
 			<div className={styles["acts"]}>
 				<Button
@@ -679,8 +706,9 @@ function Journal({ day, send }: { readonly day: Day; readonly send: Send }): Rea
 				}}
 			>
 				<div className={styles["write"]}>
-					<input
+					<Input
 						aria-label={t("writeLine")}
+						className={styles["field"]}
 						maxLength={1000}
 						onChange={(event) => {
 							setText(event.currentTarget.value);

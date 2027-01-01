@@ -12,7 +12,7 @@ import {
 	testHarness,
 	testServer,
 } from "@earendil-works/pi-roam/v1/testing";
-import { AgentDay, DayOf, DEFAULT_SETTINGS } from "../contract.ts";
+import { AgentDay, DAY_STARTS_AT, DayOf } from "../contract.ts";
 import { dateAt } from "../src/dates.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -24,7 +24,7 @@ beforeEach(async () => {
 	t = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER], bases: "installed" }, context);
 	h = await testHarness(t, { plugins: [ROOT] }, context);
 	const ana = await owner(t, context);
-	const date = dateAt(new Date(), DEFAULT_SETTINGS.dayStartsAt);
+	const date = dateAt(new Date(), DAY_STARTS_AT);
 	await (await t.client(ana, context)).root(async (ctx) => {
 		const day = await ctx.get(DayOf, { date });
 		const source = {

@@ -38,7 +38,7 @@ afterEach(async () => {
 });
 
 it(
-	"keeps a learning in its workstream memory beside an edit made meanwhile, and a journal one in the journal",
+	"keeps a learning in its workstream memory beside an edit made meanwhile, and a journal one in the journal, once",
 	{ skip: SKIP },
 	async () => {
 		const by = { kind: "person", person: ana.person } as const;
@@ -80,12 +80,19 @@ it(
 					memory: null,
 				},
 			];
-			await day.putHarvest({ title: "The day the keys turned", items }, ctx);
+			await day.putHarvest({ title: "The day the keys turned", items, unread: 0 }, ctx);
 			const held = await until(day.day, () => true, ctx);
-			await closeDay(
-				{ day: held, title: "The day the keys turned", kept: items, carry: new Map(), send: day, desk: undefined },
-				ctx,
-			);
+			const closing = {
+				day: held,
+				title: "The day the keys turned",
+				kept: items,
+				carry: new Map(),
+				send: day,
+				desk: undefined,
+			};
+			await closeDay(closing, ctx);
+			// Another tab still showing the harvest closes it too: nothing is kept twice.
+			await closeDay(closing, ctx);
 
 			const closed = await until(day.day, (now) => now.closedAt !== null, ctx);
 			assert.equal(closed.title, "The day the keys turned");
@@ -105,7 +112,11 @@ it(
 		}, context);
 
 		assert.match(text, /Checkout uses same-repository PRs only\./);
-		assert.match(text, /- Vault rotates keys lazily on the first read after a rotation\. \(Daybook, 2026-12-31\)/);
+		assert.equal(
+			text.match(/- Vault rotates keys lazily on the first read after a rotation\. \(Daybook, 2026-12-31\)/g)
+				?.length,
+			1,
+		);
 	},
 );
 

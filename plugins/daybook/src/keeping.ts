@@ -3,14 +3,13 @@
 // Desk (for tomorrow, or as todos) or are dropped, and the Day records its title and what came of each.
 import { type Ctx, type IdOf, until, withTicks } from "@earendil-works/pi-roam/v1";
 import type { Day, Goal, Learning, Result } from "../contract.ts";
+import { workday } from "./dates.ts";
 import type { useDesk } from "./day-here.ts";
 import { MEMORY_MAX, MemoryKind } from "./places/contract.ts";
 import type { Send } from "./today-page.tsx";
 
-/** What becomes of a goal not done: it comes back from the Desk tomorrow, waits on the Desk, or is dropped. */
+/** What becomes of a goal not done: it comes back from the Desk the next workday, waits on the Desk, or is dropped. */
 export type Carry = "tomorrow" | "desk" | "drop";
-
-const DAY_MS = 24 * 3_600_000;
 
 interface Closing {
 	readonly day: Day;
@@ -81,14 +80,19 @@ async function keepInMemories(date: string, learnings: readonly Learning[], ctx:
 				}
 
 				const base = await until(memory.text, () => true, ctx);
-				const lines = those.map(({ text }) => `- ${text.replaceAll("\n", " ")} (Daybook, ${date})`);
+				// A close retried, or made again on another device, finds its lines there already.
+				const lines = those
+					.map(({ text }) => `- ${text.replaceAll("\n", " ")} (Daybook, ${date})`)
+					.filter((line) => !base.includes(line));
 				const text = `${base.trimEnd()}\n${lines.join("\n")}\n`;
 
-				if (text.length > MEMORY_MAX) {
-					throw new Error(`The ${place.name} memory is full.`);
-				}
+				if (lines.length > 0) {
+					if (text.length > MEMORY_MAX) {
+						throw new Error(`The ${place.name} memory is full.`);
+					}
 
-				await memory.set({ text, base }, ctx);
+					await memory.set({ text, base }, ctx);
+				}
 
 				return those.map((learning) => ({
 					...resultOf(learning),
@@ -124,6 +128,5 @@ async function carryGoal(
 		await desk.keep({ id, drawer: "todo", parts: [goal.text], from: null }, ctx);
 	}
 
-	const tomorrow = new Date(Date.parse(date) + DAY_MS).toISOString().slice(0, 10);
-	await desk.move({ id, drawer: "todo", day: carry === "tomorrow" ? tomorrow : null }, ctx);
+	await desk.move({ id, drawer: "todo", day: carry === "tomorrow" ? workday(date, 1) : null }, ctx);
 }

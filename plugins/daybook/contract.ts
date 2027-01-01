@@ -1,5 +1,5 @@
-// What the facets share: a person's Day (its goals, each linked to where it came from, and its journal) and their
-// settings. A Day belongs to a person, not to a place, so one Day spans every profile they work in.
+// What the facets share: a person's Day (its goals, each linked to where it came from, and its journal). A Day belongs
+// to a person, not to a place, so one Day spans every profile they work in.
 import {
 	arr,
 	bool,
@@ -67,7 +67,12 @@ const NewGoalFields = {
 	source: union([Source, nul()]),
 };
 
-export const Goal = obj({ ...NewGoalFields, state: GoalState });
+export const Goal = obj({
+	...NewGoalFields,
+	state: GoalState,
+	/** When it joined the Day: only what its source does after counts toward "looks done". */
+	addedAt: opt(EpochMs),
+});
 
 /** One of a Day's goals. */
 export type Goal = Static<typeof Goal>;
@@ -122,10 +127,23 @@ export const Result = obj({
 	outcome: oneOf("kept", "waiting", "sent", "failed"),
 	/** Where it went, or why it didn't: "Checkout workstream memory", "Nebula · payments-kb". */
 	detail: str({ max: TEXT_MAX }),
+	/** When the Daybook session was last asked to send it to Nebula. */
+	sending: opt(EpochMs),
 });
 
 /** What came of keeping a learning (see `Result`). */
 export type Result = Static<typeof Result>;
+
+/** How long the Daybook session's answer on what it sent to Nebula is waited for. */
+export const NEBULA_WAIT_MS = 15 * 60_000;
+
+/** Whether `result` is one to send to Nebula at `now`: never sent, failed, or asked too long ago to still answer. */
+export function isNebulaDue({ target, outcome, sending }: Result, now: number): boolean {
+	return (
+		target === "nebula" &&
+		(outcome === "failed" || (outcome === "waiting" && (sending === undefined || now - sending >= NEBULA_WAIT_MS)))
+	);
+}
 
 /**
  * Closing the Day: `harvesting` while the model reads its sessions (from `at`), `ready` with a title and what it
@@ -133,7 +151,14 @@ export type Result = Static<typeof Result>;
  */
 export const Harvest = union([
 	obj({ kind: oneOf("harvesting"), at: EpochMs }),
-	obj({ kind: oneOf("ready"), at: EpochMs, title: str({ max: 200 }), items: arr(Learning, { max: 30 }) }),
+	obj({
+		kind: oneOf("ready"),
+		at: EpochMs,
+		title: str({ max: 200 }),
+		items: arr(Learning, { max: 30 }),
+		/** How many of the Day's sessions couldn't be read. */
+		unread: opt(int({ min: 0 })),
+	}),
 	obj({ kind: oneOf("failed"), at: EpochMs, error: Text }),
 	obj({ kind: oneOf("kept"), at: EpochMs, results: arr(Result, { max: 30 }) }),
 ]);
@@ -157,21 +182,11 @@ export const Day = obj({
 /** A person's Day. */
 export type Day = Static<typeof Day>;
 
-const MINUTES_IN_DAY = 24 * 60;
+/** Minutes after midnight when a new Day starts, so work past midnight still counts for the day before. */
+export const DAY_STARTS_AT = 5 * 60;
 
-export const Settings = obj({
-	/** Minutes after midnight when a new Day starts, so work past midnight still counts for the day before. */
-	dayStartsAt: int({ min: 0, max: MINUTES_IN_DAY - 1 }),
-	/** Minutes after midnight after which the Day nudges to be closed. */
-	dayEndsAt: int({ min: 0, max: MINUTES_IN_DAY - 1 }),
-	/** GitHub hosts not to ask about pull requests, though `gh` is signed in to them. */
-	hostsOff: arr(str({ min: 1, max: 253 }), { max: 20 }),
-});
-
-/** A person's Daybook settings. */
-export type Settings = Static<typeof Settings>;
-
-export const DEFAULT_SETTINGS: Settings = { dayStartsAt: 5 * 60, dayEndsAt: 18 * 60, hostsOff: [] };
+/** Minutes after midnight after which the Day nudges to be closed. */
+export const DAY_ENDS_AT = 18 * 60;
 
 export const NewGoal = obj(NewGoalFields);
 
@@ -202,8 +217,8 @@ export const DayOf = daybookPlugin.remote("day", {
 		/** Adds a line to the journal; the same `id` again changes nothing. */
 		write: method(obj({ id: Id, text: Text }), nul()),
 		/**
-		 * Starts the Day's draft; answers whether the caller is to write it. Only once a Day unless `again`, and never
-		 * while one is written, unless that one has taken too long to still come.
+		 * Starts the Day's draft; answers whether the caller is to write it. Only once a Day unless `again`, never while
+		 * one is written, and again whenever one has taken too long to still come.
 		 */
 		startDraft: method(obj({ again: bool() }), bool()),
 		/** What came of the draft the caller started. */
@@ -214,7 +229,10 @@ export const DayOf = daybookPlugin.remote("day", {
 		startHarvest: method(obj({ again: bool() }), bool()),
 		/** What came of the harvest the caller started. */
 		putHarvest: method(
-			union([obj({ title: str({ max: 200 }), items: arr(Learning, { max: 30 }) }), obj({ error: Text })]),
+			union([
+				obj({ title: str({ max: 200 }), items: arr(Learning, { max: 30 }), unread: int({ min: 0 }) }),
+				obj({ error: Text }),
+			]),
 			nul(),
 		),
 		/**
@@ -222,11 +240,17 @@ export const DayOf = daybookPlugin.remote("day", {
 		 * journal lines.
 		 */
 		close: method(obj({ title: str({ max: 200 }), results: arr(Result, { max: 30 }) }), nul()),
-		/** What came of a learning sent to Nebula after the Day closed. */
-		sent: method(obj({ id: Id, outcome: oneOf("sent", "failed"), detail: str({ max: TEXT_MAX }) }), nul()),
 		/**
-		 * Has the caller's Daybook session send the closed Day's learnings that wait for Nebula; answers how many. What
-		 * comes of each comes to the Day as the session answers.
+		 * What came of a learning sent to Nebula after the Day closed, by the sending it came of (its `sending`): one an
+		 * older sending tells of changes nothing.
+		 */
+		sent: method(
+			obj({ id: Id, outcome: oneOf("sent", "failed"), detail: str({ max: TEXT_MAX }), sending: EpochMs }),
+			nul(),
+		),
+		/**
+		 * Has the caller's Daybook session send the closed Day's learnings due for Nebula (`isNebulaDue`); answers how
+		 * many. What comes of each comes to the Day as the session answers.
 		 */
 		toNebula: method(obj({}), int({ min: 0 })),
 	},
@@ -235,12 +259,21 @@ export const DayOf = daybookPlugin.remote("day", {
 /** How long a draft may take before another can start: one left by a page that closed doesn't hold the Day. */
 export const DRAFT_MS = 3 * 60_000;
 
+/** Whether a draft or harvest started at `at` has taken too long to still come by `now`. */
+export function isStale(at: number, now: number): boolean {
+	return now - at >= DRAFT_MS;
+}
+
 /** The caller's own Daybook session, where the model writes for their Days; made the first time it is asked for. */
 export const DaybookSession = daybookPlugin.remote("daybook-session", {
 	version: 1,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({ person: PersonId }),
+	state: {
+		/** The session once made, without making it: `null` before. */
+		session: whileFollowed(union([SessionId, nul()])),
+	},
 	methods: {
 		ensure: method(obj({}), SessionId),
 	},
@@ -306,8 +339,21 @@ export const Pulls = daybookPlugin.remote("pulls", {
 	methods: {
 		/** Asks every host again. */
 		refresh: method(obj({}), nul()),
+	},
+});
+
+/**
+ * How pull requests ended, from `gh` as `Pulls` asks it, for the machine's owner only; apart from `Pulls`, so asking it
+ * asks nothing more of GitHub.
+ */
+export const PullEnds = daybookPlugin.remote("pull-ends", {
+	version: 1,
+	params: {},
+	hostAddress: () => Server(),
+	admission: obj({ person: PersonId }),
+	methods: {
 		/** How the pull requests `urls` ended; `end: null` for one still open, or one its host didn't say of. */
-		ends: method(obj({ urls: arr(str({ max: 2000 }), { max: 20 }) }), arr(PullEnd)),
+		of: method(obj({ urls: arr(str({ max: 2000 }), { max: 20 }) }), arr(PullEnd)),
 	},
 });
 
@@ -354,7 +400,11 @@ export const Digests = daybookPlugin.remote("digests", {
 	hostAddress: () => Server(),
 	admission: obj({ person: PersonId }),
 	methods: {
-		of: method(obj({ sessions: arr(SessionId, { max: 40 }), since: EpochMs, until: EpochMs }), arr(Digest)),
+		/** `unread`: how many of `sessions` couldn't be read. */
+		of: method(
+			obj({ sessions: arr(SessionId, { max: 40 }), since: EpochMs, until: EpochMs }),
+			obj({ digests: arr(Digest), unread: int({ min: 0 }) }),
+		),
 	},
 });
 
