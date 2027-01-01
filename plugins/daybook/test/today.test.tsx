@@ -90,3 +90,28 @@ it("says a goal looks done once its request is answered, and leaves it open unti
 	await page.loaded();
 	assert.equal(document.querySelector("[data-suggested]"), null);
 });
+
+it("offers next morning to close a day left open, and closes it", async () => {
+	const page = await componentPage();
+	const today = dateAt(new Date(), DEFAULT_SETTINGS.dayStartsAt);
+	const yesterday = new Date(Date.parse(today) - 24 * 3_600_000).toISOString().slice(0, 10);
+	await page.host.root(async (ctx) => {
+		const day = await ctx.get(DayOf, { date: yesterday });
+		await day.add(
+			{ goal: { id: "rotation", text: "Finish key rotation", why: "", source: null }, swapOut: null },
+			ctx,
+		);
+	}, BACKGROUND_CONTEXT);
+	page.render(<TodayPage {...({ close: () => undefined } as ModalRouteProps)} />);
+
+	const nudge = await page.screen.findByText("Yesterday wasn't closed: what you learned there waits to be kept.");
+	await page.user.click(nudge.parentElement?.querySelector("button") as Element);
+	// No session was touched yesterday here: nothing to keep, and the goal not done is dropped without a Desk.
+	await page.screen.findByText("Nothing from today's sessions looks worth keeping.");
+	await page.user.click(await page.screen.findByRole("button", { name: "Close the day" }));
+
+	await page.screen.findByText("0 of 1 goals · 0 kept");
+	await page.user.click(await page.screen.findByRole("button", { name: "Today" }));
+	await page.loaded();
+	assert.equal(page.screen.queryByText("Yesterday wasn't closed: what you learned there waits to be kept."), null);
+});

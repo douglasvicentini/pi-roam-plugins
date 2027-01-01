@@ -17,6 +17,7 @@ import {
 	type Static,
 	str,
 	union,
+	WorkspaceId,
 	whileFollowed,
 } from "@earendil-works/pi-roam/v1";
 import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
@@ -90,12 +91,64 @@ export const Draft = union([
 /** The model's draft of a Day's goals (see `Draft`). */
 export type Draft = Static<typeof Draft>;
 
+/** Where a learning is kept: its session's workstream memory, Nebula (the team's knowledge base), or the journal. */
+export const Target = oneOf("memory", "nebula", "journal");
+
+/** Where a learning is kept (see `Target`). */
+export type Target = Static<typeof Target>;
+
+/** The workstream memory a session's learnings go to: the memory thing and the workstream it lives in. */
+export const MemoryPlace = obj({ thing: Id, workstream: WorkspaceId, name: str({ max: 200 }) });
+
+export const Learning = obj({
+	id: Id,
+	text: Text,
+	target: Target,
+	/** The session it was learned in, by its name then. */
+	session: union([SessionId, nul()]),
+	sessionName: str({ max: TEXT_MAX }),
+	/** Where `memory` keeps it: the nearest workstream memory of its session, `null` for a session in none. */
+	memory: union([MemoryPlace, nul()]),
+});
+
+/** What the harvest proposes to keep (see `Learning`). */
+export type Learning = Static<typeof Learning>;
+
+/** What came of keeping a learning: kept in its memory or the journal, sent to Nebula (`waiting` until it is), or not. */
+export const Result = obj({
+	id: Id,
+	text: Text,
+	target: Target,
+	outcome: oneOf("kept", "waiting", "sent", "failed"),
+	/** Where it went, or why it didn't: "Checkout workstream memory", "Nebula · payments-kb". */
+	detail: str({ max: TEXT_MAX }),
+});
+
+/** What came of keeping a learning (see `Result`). */
+export type Result = Static<typeof Result>;
+
+/**
+ * Closing the Day: `harvesting` while the model reads its sessions (from `at`), `ready` with a title and what it
+ * proposes to keep, `failed` with why, `kept` once the person closed it with what came of each.
+ */
+export const Harvest = union([
+	obj({ kind: oneOf("harvesting"), at: EpochMs }),
+	obj({ kind: oneOf("ready"), at: EpochMs, title: str({ max: 200 }), items: arr(Learning, { max: 30 }) }),
+	obj({ kind: oneOf("failed"), at: EpochMs, error: Text }),
+	obj({ kind: oneOf("kept"), at: EpochMs, results: arr(Result, { max: 30 }) }),
+]);
+
+/** Closing the Day (see `Harvest`). */
+export type Harvest = Static<typeof Harvest>;
+
 export const Day = obj({
 	date: DayDate,
 	goals: arr(Goal, { max: GOALS_MAX }),
 	/** `null` until the first open of the Day asks for one. */
 	draft: union([Draft, nul()]),
 	journal: arr(JournalLine, { max: 500 }),
+	/** `null` until the Day is closed, or its harvest asked for. */
+	harvest: union([Harvest, nul()]),
 	/** The name the model gave the day when it closed; `""` before. */
 	title: str({ max: 200 }),
 	closedAt: union([EpochMs, nul()]),
@@ -157,6 +210,20 @@ export const DayOf = daybookPlugin.remote("day", {
 		putDraft: method(union([obj({ goals: arr(NewGoal, { max: GOALS_MAX }) }), obj({ error: Text })]), nul()),
 		/** Starts the day with the draft's goals `ids`, as many as fit beside the goals the Day already has. */
 		takeDraft: method(obj({ ids: arr(Id, { max: GOALS_MAX }) }), nul()),
+		/** Starts the Day's harvest; answers whether the caller is to write it, as `startDraft` does. */
+		startHarvest: method(obj({ again: bool() }), bool()),
+		/** What came of the harvest the caller started. */
+		putHarvest: method(
+			union([obj({ title: str({ max: 200 }), items: arr(Learning, { max: 30 }) }), obj({ error: Text })]),
+			nul(),
+		),
+		/**
+		 * Closes the Day with its `title` and what came of keeping each learning the person kept: the journal ones become
+		 * journal lines.
+		 */
+		close: method(obj({ title: str({ max: 200 }), results: arr(Result, { max: 30 }) }), nul()),
+		/** What came of a learning sent to Nebula after the Day closed. */
+		sent: method(obj({ id: Id, outcome: oneOf("sent", "failed"), detail: str({ max: TEXT_MAX }) }), nul()),
 	},
 });
 
@@ -266,6 +333,40 @@ export const Drafted = obj({ key: Id, text: Text, why: str({ max: TEXT_MAX }) })
 /** A goal the model drafted (see `Drafted`). */
 export type Drafted = Static<typeof Drafted>;
 
+/** What one session said on a Day, cut to what the harvest reads of it. */
+export const Digest = obj({ session: SessionId, text: str({ max: 8000 }) });
+
+/** What one session said on a Day (see `Digest`). */
+export type Digest = Static<typeof Digest>;
+
+/** The longest digest of a session. */
+export const DIGEST_MAX = 6000;
+
+/** What the caller's sessions said between `since` and `until`: their final answers and the people's messages. */
+export const Digests = daybookPlugin.remote("digests", {
+	version: 1,
+	params: {},
+	hostAddress: () => Server(),
+	admission: obj({ person: PersonId }),
+	methods: {
+		of: method(obj({ sessions: arr(SessionId, { max: 40 }), since: EpochMs, until: EpochMs }), arr(Digest)),
+	},
+});
+
+/** A session as the harvest reads it: its digest, by its name and where it is. */
+export const Harvested = obj({
+	session: SessionId,
+	name: str({ max: TEXT_MAX }),
+	place: str({ max: 400 }),
+	digest: str({ max: 8000 }),
+});
+
+/** A learning the model proposes: of the session `session`, where it would keep it. */
+export const Proposed = obj({ session: union([SessionId, nul()]), text: Text, target: Target });
+
+/** A learning the model proposes (see `Proposed`). */
+export type Proposed = Static<typeof Proposed>;
+
 /** What a session's model writes for a Day, in the person's Daybook session. */
 export const Drafter = daybookPlugin.remote("drafter", {
 	version: 1,
@@ -278,8 +379,17 @@ export const Drafter = daybookPlugin.remote("drafter", {
 			obj({ date: DayDate, followUps: arr(FollowUp, { max: 80 }) }),
 			union([obj({ goals: arr(Drafted, { max: GOALS_MAX }) }), obj({ error: Text })]),
 		),
+		/** A title for the Day and what is worth keeping of what its sessions said, and where. */
+		harvest: method(
+			obj({
+				date: DayDate,
+				goals: arr(obj({ text: Text, done: bool() }), { max: GOALS_MAX }),
+				sessions: arr(Harvested, { max: 40 }),
+			}),
+			union([obj({ title: str({ max: 200 }), items: arr(Proposed, { max: 30 }) }), obj({ error: Text })]),
+		),
 	},
-	ticks: { send: { gives: ["draft"] } },
+	ticks: { send: { gives: ["draft", "harvest"] } },
 });
 
 /** The agents' tools, one switch each: the last part of each tool's name (`doug__daybook__tools__today`). */

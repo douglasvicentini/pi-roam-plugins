@@ -6,12 +6,12 @@ import { HarnessPlugins, switchedTools, switchesTools } from "@earendil-works/pi
 import { TOOL_SWITCHES, ToolsKind } from "./contract.ts";
 import { daybookPlugin } from "./plugin.ts";
 import { serveDrafter } from "./src/drafter.ts";
-import { Draft } from "./src/drafting.ts";
+import { Write } from "./src/drafting.ts";
 import { daybookTools, TOOLS_DESCRIPTION } from "./src/tools.ts";
 
 export default defineFacet((host, self) => {
 	contribute(host, daybookPlugin.id("tasks"), (part) => {
-		part.contribute(HarnessPlugins, [defineExtension({ name: daybookPlugin.id("agent"), tasks: [Draft] })]);
+		part.contribute(HarnessPlugins, [defineExtension({ name: daybookPlugin.id("agent"), tasks: [Write] })]);
 	});
 	serveDrafter(host);
 	switchedTools(self, ToolsKind, daybookTools());

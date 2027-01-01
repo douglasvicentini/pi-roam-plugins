@@ -4,6 +4,7 @@ import { Button, Checkbox, IconButton, Modal } from "@earendil-works/elanor-reac
 import { type Context, uuidv7 } from "@earendil-works/pi-roam/v1";
 import {
 	AddIcon,
+	ArchiveIcon,
 	CheckIcon,
 	CloseIcon,
 	DeleteIcon,
@@ -18,6 +19,7 @@ import {
 	SheetFrame,
 	TaskAltIcon,
 	useAction,
+	useHeld,
 	useLinks,
 	useMessages,
 	useNarrowViewport,
@@ -26,9 +28,19 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { type ModalRouteProps, useOverlayCommandScope } from "@earendil-works/pi-roam/v1/web/kit";
 import { type ReactNode, useState } from "react";
-import { type Day, type Draft, GOALS_MAX, type Goal, type NewGoal, type Source } from "../contract.ts";
+import {
+	type Day,
+	DayOf,
+	DEFAULT_SETTINGS,
+	type Draft,
+	GOALS_MAX,
+	type Goal,
+	type NewGoal,
+	type Source,
+} from "../contract.ts";
 import { messages } from "../messages.ts";
 import { daybookPlugin } from "../plugin.ts";
+import { CloseDay, CloseNudge } from "./close-day.tsx";
 import { useDesk, useToday } from "./day-here.ts";
 import { useFollowUps } from "./follow-ups.ts";
 import { useMorningDraft } from "./morning.ts";
@@ -90,6 +102,18 @@ export function TodayPage({ close }: ModalRouteProps): ReactNode {
 
 function Body(): ReactNode {
 	const hold = useToday();
+	const [closing, setClosing] = useState<string>();
+
+	if (closing !== undefined) {
+		return (
+			<CloseDay
+				back={() => {
+					setClosing(undefined);
+				}}
+				date={closing}
+			/>
+		);
+	}
 
 	switch (hold.kind) {
 		case "loading":
@@ -103,11 +127,55 @@ function Body(): ReactNode {
 				</div>
 			);
 		case "ready":
-			return <Ready day={hold.held.data.day} send={hold.held.plain} />;
+			return <Ready close={setClosing} day={hold.held.data.day} send={hold.held.plain} />;
 	}
 }
 
-function Ready({ day, send }: { readonly day: Day; readonly send: Send }): ReactNode {
+const DAY = ["day"] as const;
+const DAY_MS = 24 * 3_600_000;
+
+/** The reminder that the Day before wasn't closed, with its goals or journal, or that today is past its end. */
+function Nudges({ day, close }: { readonly day: Day; readonly close: (date: string) => void }): ReactNode {
+	const { t } = useMessages(messages);
+	const yesterday = new Date(Date.parse(day.date) - DAY_MS).toISOString().slice(0, 10);
+	const before = useHeld(DayOf, { date: yesterday }, DAY);
+	const last = before.kind === "ready" ? before.held.data.day : undefined;
+	const now = new Date();
+	const isLate = now.getHours() * 60 + now.getMinutes() >= DEFAULT_SETTINGS.dayEndsAt;
+
+	return (
+		<>
+			{last !== undefined && last.closedAt === null && (last.goals.length > 0 || last.journal.length > 0) ? (
+				<CloseNudge
+					onClose={() => {
+						close(yesterday);
+					}}
+					text={t("yesterdayOpen")}
+				/>
+			) : null}
+			{isLate && day.closedAt === null && day.goals.length > 0 ? (
+				<CloseNudge
+					onClose={() => {
+						close(day.date);
+					}}
+					text={t("pastEnd", hourOf(DEFAULT_SETTINGS.dayEndsAt))}
+				/>
+			) : null}
+		</>
+	);
+}
+
+function hourOf(minutes: number): string {
+	return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+}
+
+interface ReadyProps {
+	readonly day: Day;
+	readonly send: Send;
+	readonly close: (date: string) => void;
+}
+
+function Ready({ day, send, close }: ReadyProps): ReactNode {
 	const { t } = useMessages(messages);
 	const gathered = useFollowUps();
 	const draftAgain = useMorningDraft(day, send, gathered);
@@ -129,6 +197,7 @@ function Ready({ day, send }: { readonly day: Day; readonly send: Send }): React
 
 	return (
 		<div className={styles["page"]} data-today="">
+			<Nudges close={close} day={day} />
 			{day.draft === null || day.draft.kind === "taken" ? null : (
 				<DraftSection again={draftAgain} draft={day.draft} hasGoals={day.goals.length > 0} send={send} />
 			)}
@@ -171,6 +240,18 @@ function Ready({ day, send }: { readonly day: Day; readonly send: Send }): React
 				}
 			/>
 			<Journal day={day} send={send} />
+			<div className={styles["acts"]}>
+				<Button
+					data-close-today=""
+					hierarchy="secondary"
+					iconStart={<ArchiveIcon />}
+					onClick={() => {
+						close(day.date);
+					}}
+				>
+					{t(day.closedAt === null ? "closeTheDay" : "seeClosedDay")}
+				</Button>
+			</div>
 		</div>
 	);
 }

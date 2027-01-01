@@ -78,10 +78,67 @@ it("drafts nothing from an answer that isn't goals", async () => {
 	assert.deepEqual(await draft(), { goals: [] });
 });
 
+it("names the day and proposes learnings of the sessions it was given, each with where it goes", async () => {
+	answer(
+		[
+			'TITLE: "The Thursday the billing job finally ran as nobody."',
+			"KEEP 1 | MEMORY | billing needs runAsUser 65532 as well as runAsNonRoot.",
+			"KEEP 2 | NEBULA | Vault rotates keys lazily on first read.",
+			"KEEP 9 | JOURNAL | A session it was never given.",
+			"KEEP 1 | SOMEWHERE | Not a place.",
+		].join("\n"),
+	);
+	const sessions = [
+		{
+			session: "s-billing" as SessionId,
+			name: "Checkout non-root",
+			place: "Payments › Checkout",
+			digest: "[Agent] Fixed it.",
+		},
+		{
+			session: "s-keys" as SessionId,
+			name: "Key rotation",
+			place: "Payments › Keys",
+			digest: "[Agent] Lazy re-wrap.",
+		},
+	];
+
+	assert.deepEqual(await harvest(sessions), {
+		title: "The Thursday the billing job finally ran as nobody",
+		items: [
+			{
+				session: "s-billing",
+				target: "memory",
+				text: "billing needs runAsUser 65532 as well as runAsNonRoot.",
+			},
+			{ session: "s-keys", target: "nebula", text: "Vault rotates keys lazily on first read." },
+		],
+	});
+	assert.match(
+		asked,
+		/<session number="2" name="Key rotation" place="Payments › Keys">\n\[Agent\] Lazy re-wrap\.\n<\/session>/,
+	);
+});
+
+async function harvest(sessions: { session: SessionId; name: string; place: string; digest: string }[]) {
+	const principal = await owner(t, context);
+
+	return h.host.root(
+		async (ctx) => {
+			const drafter = withTicks(await ctx.get(Drafter, { session: h.session as SessionId }), "send");
+			assert.ok(drafter);
+
+			return drafter.harvest({ date: "2026-12-31", goals: [], sessions }, ctx);
+		},
+		context,
+		{ principal },
+	);
+}
+
 function answer(text: string): void {
 	h.respond([
 		({ messages }: { readonly messages: readonly Message[] }) => {
-			asked = JSON.stringify(messages).replaceAll("\\n", "\n");
+			asked = JSON.stringify(messages).replaceAll("\\n", "\n").replaceAll('\\"', '"');
 
 			return fauxAssistantMessage([fauxText(text)]);
 		},

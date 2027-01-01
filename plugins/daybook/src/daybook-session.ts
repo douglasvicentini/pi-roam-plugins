@@ -10,7 +10,6 @@ import {
 	nul,
 	obj,
 	PersonId,
-	PI_WORKSPACE,
 	type PiRoamPrincipal,
 	type SessionId,
 	SessionId as SessionIdSchema,
@@ -71,7 +70,7 @@ export function serveDaybookSessions(host: FacetHost<PiRoamPrincipal>): void {
 				}
 
 				const order = {
-					workspace: PI_WORKSPACE,
+					workspace: await things.pi({}, ctx),
 					name: NAME,
 					input: { shared: false },
 					by: { kind: "person", person } as const,

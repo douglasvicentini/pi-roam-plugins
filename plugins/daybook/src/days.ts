@@ -18,6 +18,7 @@ import {
 	method,
 	nul,
 	obj,
+	oneOf,
 	opt,
 	PersonId,
 	type PiRoamPrincipal,
@@ -38,8 +39,11 @@ import {
 	Draft,
 	GOALS_MAX,
 	Goal,
+	Harvest,
 	JournalLine,
+	Learning,
 	NewGoal,
+	Result,
 } from "../contract.ts";
 import { daybookPlugin } from "../plugin.ts";
 import { dateAt } from "./dates.ts";
@@ -50,13 +54,14 @@ const Columns = { person: PersonId, date: str() };
 const Id = str({ min: 1, max: 100 });
 const Text = str({ min: 1, max: 1000 });
 
-const Rows = daybookPlugin.table("days", {
+const Rows = daybookPlugin.table("day", {
 	version: 1,
 	columns: {
 		...Columns,
 		goals: json(arr(Goal), { version: 1 }),
 		journal: json(arr(JournalLine), { version: 1 }),
 		draft: json(union([Draft, nul()]), { version: 1 }),
+		harvest: json(union([Harvest, nul()]), { version: 1 }),
 		title: str(),
 		closedAt: opt(EpochMs),
 	},
@@ -73,6 +78,7 @@ const DayStore = daybookPlugin.local("day-store", {
 				goals: arr(Goal),
 				journal: arr(JournalLine),
 				draft: union([Draft, nul()]),
+				harvest: union([Harvest, nul()]),
 				title: str(),
 				closedAt: opt(EpochMs),
 			}),
@@ -90,6 +96,12 @@ const DayStore = daybookPlugin.local("day-store", {
 		startDraft: method(obj({ ...Key, again: bool() }), bool()),
 		putDraft: method(obj({ ...Key, put: union([obj({ goals: arr(NewGoal) }), obj({ error: Text })]) })),
 		takeDraft: method(obj({ ...Key, ids: arr(Id) })),
+		startHarvest: method(obj({ ...Key, again: bool() }), bool()),
+		putHarvest: method(
+			obj({ ...Key, put: union([obj({ title: str(), items: arr(Learning) }), obj({ error: Text })]) }),
+		),
+		close: method(obj({ ...Key, title: str(), results: arr(Result) })),
+		sent: method(obj({ ...Key, id: Id, outcome: oneOf("sent", "failed"), detail: str() })),
 	},
 });
 
@@ -227,6 +239,88 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 					},
 					ctx,
 				),
+			startHarvest: async ({ again, ...key }, ctx) =>
+				self.tx(async (tx) => {
+					const day = await read(tx, key);
+					const now = epochNow();
+					const { harvest } = day;
+					const isWriting = harvest?.kind === "harvesting" && now - harvest.at < DRAFT_MS;
+
+					if (isWriting || harvest?.kind === "kept" || !(again || harvest === null)) {
+						return false;
+					}
+
+					put(tx, key, { ...day, harvest: { kind: "harvesting", at: now } });
+
+					return true;
+				}, ctx),
+			putHarvest: async ({ put: came, ...key }, ctx) =>
+				update(
+					key,
+					(day) => {
+						if (day.harvest?.kind !== "harvesting") {
+							return day;
+						}
+
+						const at = epochNow();
+
+						return {
+							...day,
+							harvest:
+								"items" in came
+									? { kind: "ready", at, title: came.title, items: came.items }
+									: { kind: "failed", at, error: came.error },
+						};
+					},
+					ctx,
+				),
+			close: async ({ title, results, ...key }, ctx) =>
+				update(
+					key,
+					(day) => {
+						if (day.closedAt !== null) {
+							return day;
+						}
+
+						const at = epochNow();
+						const lines = results.flatMap((result) =>
+							result.target === "journal" && result.outcome === "kept"
+								? [{ id: `kept-${result.id}`, at, text: result.text }]
+								: [],
+						);
+
+						return {
+							...day,
+							title,
+							closedAt: at,
+							harvest: { kind: "kept", at, results },
+							journal: [
+								...day.journal,
+								...lines.filter(({ id }) => !day.journal.some((line) => line.id === id)),
+							],
+						};
+					},
+					ctx,
+				),
+			sent: async ({ id, outcome, detail, ...key }, ctx) =>
+				update(
+					key,
+					(day) =>
+						day.harvest?.kind === "kept"
+							? {
+									...day,
+									harvest: {
+										...day.harvest,
+										results: day.harvest.results.map((result) =>
+											result.id === id && result.outcome === "waiting"
+												? { ...result, outcome, detail }
+												: result,
+										),
+									},
+								}
+							: day,
+					ctx,
+				),
 		};
 	});
 
@@ -252,6 +346,10 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 				startDraft: async ({ again }, ctx) => store.startDraft({ ...key, again }, ctx),
 				putDraft: async (put, ctx) => store.putDraft({ ...key, put }, ctx),
 				takeDraft: async ({ ids }, ctx) => store.takeDraft({ ...key, ids }, ctx),
+				startHarvest: async ({ again }, ctx) => store.startHarvest({ ...key, again }, ctx),
+				putHarvest: async (put, ctx) => store.putHarvest({ ...key, put }, ctx),
+				close: async ({ title, results }, ctx) => store.close({ ...key, title, results }, ctx),
+				sent: async ({ id, outcome, detail }, ctx) => store.sent({ ...key, id, outcome, detail }, ctx),
 			};
 		},
 		{
@@ -264,7 +362,7 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 const OPEN = { kind: "open" } as const;
 
 function empty(): Changed {
-	return { goals: [], journal: [], draft: null, title: "", closedAt: null };
+	return { goals: [], journal: [], draft: null, harvest: null, title: "", closedAt: null };
 }
 
 /** `goals` with `goal` added, taking out `swapOut` for it when they are full. */

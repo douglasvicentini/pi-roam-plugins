@@ -8,6 +8,7 @@ import { TOOL_SWITCHES, ToolsKind } from "./contract.ts";
 import { daybookPlugin } from "./plugin.ts";
 import { serveDaybookSessions } from "./src/daybook-session.ts";
 import { serveAgentDays, serveDays } from "./src/days.ts";
+import { serveDigests } from "./src/digests.ts";
 import { servePulls } from "./src/pulls.ts";
 
 const Switches = daybookPlugin.thingValue(ToolsKind, "switches", switchesValue(TOOL_SWITCHES));
@@ -17,5 +18,6 @@ export default defineFacet((host) => {
 	serveAgentDays(host);
 	servePulls(host);
 	serveDaybookSessions(host);
+	serveDigests(host);
 	serveToolSwitches(host, ToolsKind, TOOL_SWITCHES, Switches);
 });
