@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "doug.tutor",
+	"version": "0.1.0",
+	"title": "Tutor",
+	"description": "Guided learning with diagnostic probing, a live Mermaid dependency plan, and one-step teaching with graded check cards.",
+	"icon": "menu_book",
+	"requires": ["pi.harness", "pi.sign-in", "pi.sessions", "pi.transcript", "pi.commands"]
+}

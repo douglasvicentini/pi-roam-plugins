@@ -1,0 +1,352 @@
+/* Semantic-token-only styles for Tutor check cards, graded cards, and the Plan side pane. */
+
+.card {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-medium);
+	padding: var(--semantic-dimension-space-padding-medium, 16px);
+	border: 1px solid var(--semantic-color-border-edge);
+	border-radius: var(--semantic-dimension-radius-medium, 10px);
+	background: var(--semantic-color-background-surface, var(--semantic-color-background-canvas));
+	color: var(--semantic-color-text-primary);
+	font-family: var(--semantic-font-family-ui);
+	font-size: 14px;
+	line-height: 1.5;
+}
+
+/* A check's form sits inside the host's request card: its own layout, no second border. */
+.form {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-medium);
+	color: var(--semantic-color-text-primary);
+	font-family: var(--semantic-font-family-ui);
+	font-size: 14px;
+	line-height: 1.5;
+}
+
+.headerRow {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+	flex-wrap: wrap;
+}
+
+.badges {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	flex-wrap: wrap;
+}
+
+.muted {
+	color: var(--semantic-color-text-secondary);
+	font-size: 12px;
+}
+
+.prompt {
+	margin: 0;
+	font-size: 15px;
+	font-weight: 500;
+	color: var(--semantic-color-text-primary);
+}
+
+.selectableBody {
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.inlineControl {
+	-webkit-user-select: none;
+	user-select: none;
+}
+
+.options {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.option {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	padding: 9px 12px;
+	border: 1px solid var(--semantic-color-border-edge);
+	border-radius: var(--semantic-dimension-radius-small, 8px);
+	background: var(--semantic-color-background-canvas);
+	cursor: pointer;
+	transition: border-color 120ms ease;
+}
+
+.option[data-selected="true"] {
+	border-color: var(--semantic-color-text-primary);
+}
+
+.option[data-state="correct"] {
+	border-color: var(--semantic-color-text-primary);
+}
+
+.option[data-state="wrong"] {
+	border-color: var(--semantic-color-border-edge);
+	opacity: 0.9;
+}
+
+.optionBody {
+	flex: 1;
+	min-width: 0;
+}
+
+.confidenceRow {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-medium);
+	flex-wrap: wrap;
+}
+
+.sliderWrap {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	flex: 1;
+	min-width: 190px;
+}
+
+.slider {
+	flex: 1;
+	accent-color: var(--semantic-color-text-primary);
+}
+
+.confidenceValue {
+	min-width: 38px;
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+	font-weight: 600;
+	font-size: 13px;
+}
+
+.actions {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+	flex-wrap: wrap;
+}
+
+.actionGroup {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+.revealBox {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-medium);
+	flex-wrap: wrap;
+}
+
+.quote {
+	padding: 8px 10px;
+	border-left: 2px solid var(--semantic-color-border-edge);
+	color: var(--semantic-color-text-secondary);
+	font-size: 13px;
+}
+
+.quoteLabel {
+	color: var(--semantic-color-text-primary);
+	font-weight: 500;
+	margin-right: 4px;
+}
+
+.collapsiblePanel {
+	padding-top: var(--semantic-dimension-space-gap-small);
+}
+
+/* Markdown inside an option or a pick: no paragraph margins around one line. */
+.optionBody p {
+	margin: 0;
+}
+
+/* Plan side pane */
+
+.pane {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-medium);
+	padding: 12px 14px;
+	padding-bottom: calc(14px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+	color: var(--semantic-color-text-primary);
+	font-family: var(--semantic-font-family-ui);
+	font-size: 13px;
+	height: 100%;
+	overflow-y: auto;
+	box-sizing: border-box;
+}
+
+.paneHeader {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding-bottom: 10px;
+	border-bottom: 1px solid var(--semantic-color-border-edge);
+}
+
+.dag {
+	display: flex;
+	flex-direction: column;
+	gap: 0;
+}
+
+.dagNode {
+	/* Indented by depth, capped so a deep map still fits a phone's width. */
+	margin-left: calc(min(var(--tutor-depth, 0), 4) * 14px);
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	padding: 8px 10px;
+	border-radius: var(--semantic-dimension-radius-small, 8px);
+	border: 1px solid transparent;
+}
+
+.dagNode[data-status="current"] {
+	border-color: var(--semantic-color-border-edge);
+	background: var(--semantic-color-background-surface, var(--semantic-color-background-canvas));
+}
+
+.dagDot {
+	width: 20px;
+	height: 20px;
+	border-radius: 999px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	margin-top: 1px;
+	font-size: 11px;
+	border: 1px solid var(--semantic-color-border-edge);
+	color: var(--semantic-color-text-secondary);
+}
+
+.dagNode[data-status="visited"] .dagDot {
+	background: var(--semantic-color-text-primary);
+	color: var(--semantic-color-background-canvas);
+	border-color: var(--semantic-color-text-primary);
+}
+
+.dagNode[data-status="current"] .dagDot {
+	border-width: 2px;
+	border-color: var(--semantic-color-text-primary);
+	color: var(--semantic-color-text-primary);
+	font-weight: 600;
+}
+
+.dagEdge {
+	width: 1px;
+	height: 12px;
+	margin-left: calc(min(var(--tutor-depth, 0), 4) * 14px + 6px);
+	background: var(--semantic-color-border-edge);
+}
+
+.dagContent {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.dagTitle {
+	font-weight: 500;
+	color: var(--semantic-color-text-primary);
+	word-break: break-word;
+}
+
+.dagNode[data-status="upcoming"] .dagTitle {
+	color: var(--semantic-color-text-secondary);
+	font-weight: 400;
+}
+
+.dagAfter {
+	color: var(--semantic-color-text-secondary);
+	font-size: 11px;
+}
+
+.dagMeta {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+	color: var(--semantic-color-text-secondary);
+	font-size: 11px;
+}
+
+.assessmentBox {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px 12px;
+	border: 1px solid var(--semantic-color-border-edge);
+	border-radius: var(--semantic-dimension-radius-small, 8px);
+	background: var(--semantic-color-background-surface, var(--semantic-color-background-canvas));
+}
+
+.paneFooter {
+	margin-top: auto;
+	padding-top: 10px;
+	border-top: 1px solid var(--semantic-color-border-edge);
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+	flex-wrap: wrap;
+}
+
+.loadingLine {
+	color: var(--semantic-color-text-secondary);
+	font-size: 13px;
+	padding: 16px 0;
+}
+
+/* The composer's chip row: a pill as tall as the host's chips. */
+.chip {
+	box-sizing: border-box;
+	display: inline-flex;
+	align-items: center;
+	gap: 0.375rem;
+	block-size: 2rem;
+	max-inline-size: 100%;
+	padding: 0 0.75rem;
+	border: 1px solid var(--semantic-color-border-edge);
+	border-radius: var(--semantic-dimension-radius-full);
+	background: var(--semantic-color-background-canvas);
+	color: var(--semantic-color-text-primary);
+	font-family: var(--semantic-font-family-ui);
+	font-size: 13px;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.chip:hover {
+	background: var(--semantic-color-background-fill-ghost-hover);
+}
+
+.chip:focus-visible {
+	outline: 2px solid var(--semantic-color-border-information);
+	outline-offset: 2px;
+}
+
+.chip svg {
+	flex: none;
+	inline-size: 1rem;
+	block-size: 1rem;
+}
+
+@media (max-width: 47.99rem) {
+	.chip {
+		block-size: 2.75rem;
+	}
+}
