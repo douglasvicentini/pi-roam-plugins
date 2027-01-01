@@ -70,3 +70,23 @@ it("starts the day with the draft's goals, less those left out", async () => {
 	});
 	assert.equal(document.querySelector("[data-draft]"), null);
 });
+
+it("says a goal looks done once its request is answered, and leaves it open until the person says so", async () => {
+	const page = await componentPage();
+	const date = dateAt(new Date(), DEFAULT_SETTINGS.dayStartsAt);
+	const source = { kind: "request", request: "answered-already", title: "Allow the force push?" } as const;
+	await page.host.root(async (ctx) => {
+		const day = await ctx.get(DayOf, { date });
+		await day.add({ goal: { id: "push", text: "Answer the guard ask", why: "", source }, swapOut: null }, ctx);
+	}, BACKGROUND_CONTEXT);
+	page.render(<TodayPage {...({ close: () => undefined } as ModalRouteProps)} />);
+
+	await page.screen.findByText("Looks done: No longer waits for your answer.");
+	assert.equal(document.querySelector("[data-goal]")?.getAttribute("data-goal"), "suggested");
+	await page.user.click(await page.screen.findByRole("button", { name: "Not yet" }));
+	await waitFor(() => {
+		assert.equal(document.querySelector("[data-goal]")?.getAttribute("data-goal"), "open");
+	});
+	await page.loaded();
+	assert.equal(document.querySelector("[data-suggested]"), null);
+});

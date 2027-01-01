@@ -83,6 +83,24 @@ it("drafts a Day once on its first open, and again only when asked", async () =>
 	assert.equal(await as(ana, async (day, ctx) => day.startDraft({ again: true }, ctx)), true);
 });
 
+it("suggests an open goal done, never makes it done, and takes no suggestion again after Not yet", async () => {
+	await add(ana, "billing", "review");
+	await as(ana, async (day, ctx) => day.tick({ id: "review", done: true }, ctx));
+	await as(ana, async (day, ctx) => day.suggest({ id: "billing", because: "Merged Thu 13:58." }, ctx));
+	await as(ana, async (day, ctx) => day.suggest({ id: "review", because: "You reviewed it." }, ctx));
+	assert.deepEqual(await states(ana), ["suggested", "done"]);
+
+	await as(ana, async (day, ctx) => day.notYet({ id: "billing" }, ctx));
+	await as(ana, async (day, ctx) => day.suggest({ id: "billing", because: "Merged Thu 13:58." }, ctx));
+	assert.deepEqual(await states(ana), ["open", "done"]);
+	await as(ana, async (day, ctx) => day.suggest({ id: "billing", because: "Closed Thu 14:02." }, ctx));
+	assert.deepEqual(await states(ana), ["suggested", "done"]);
+});
+
+async function states(who: PagePerson) {
+	return (await read(who)).goals.map(({ state }) => state.kind);
+}
+
 async function as<T>(
 	who: PagePerson,
 	act: (day: Awaited<ReturnType<typeof held>>, ctx: Ctx) => Promise<T>,

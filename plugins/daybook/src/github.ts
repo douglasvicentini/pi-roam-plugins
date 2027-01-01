@@ -1,7 +1,7 @@
 // What GitHub says waits on the person, asked of `gh` on the server's machine for every host it is signed in to: their
 // open pull requests with their checks and reviews, and those asking for their review. Server code only.
 import { execFile } from "node:child_process";
-import type { Pull } from "../contract.ts";
+import type { Pull, PullEnd } from "../contract.ts";
 
 const TIMEOUT_MS = 30_000;
 const FIRST = 30;
@@ -137,4 +137,42 @@ function reviewOf(decision: string | null | undefined): Pull["review"] {
 		default:
 			return "none";
 	}
+}
+
+interface Ended {
+	readonly state: string;
+	readonly mergedAt: string | null;
+	readonly closedAt: string | null;
+	readonly viewerLatestReview: { readonly state: string; readonly submittedAt: string | null } | null;
+}
+
+/** How the pull requests `urls` on `host` ended. */
+export async function endsOn(host: string, urls: readonly string[]): Promise<PullEnd[]> {
+	const asked = urls
+		.map(
+			(url, index) =>
+				`r${String(index)}: resource(url: ${JSON.stringify(url)}) { ... on PullRequest { state mergedAt closedAt viewerLatestReview { state submittedAt } } }`,
+		)
+		.join("\n");
+	const { data } = JSON.parse(await gh(["api", "graphql", "-f", `query=query {\n${asked}\n}`], host)) as {
+		data: Record<string, Ended | null>;
+	};
+
+	return urls.map((url, index) => ({ url, end: endOf(data[`r${String(index)}`] ?? null) }));
+}
+
+function endOf(pull: Ended | null): PullEnd["end"] {
+	if (pull?.state === "MERGED" && pull.mergedAt !== null) {
+		return { kind: "merged", at: pull.mergedAt };
+	}
+
+	if (pull?.state === "CLOSED" && pull.closedAt !== null) {
+		return { kind: "closed", at: pull.closedAt };
+	}
+
+	const review = pull?.viewerLatestReview;
+
+	return review !== null && review !== undefined && review.state !== "PENDING" && review.submittedAt !== null
+		? { kind: "reviewed", at: review.submittedAt }
+		: null;
 }

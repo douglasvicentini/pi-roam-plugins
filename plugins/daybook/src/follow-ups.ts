@@ -18,7 +18,8 @@ import { dayStart, useDate } from "./dates.ts";
 
 const DAY_MS = 24 * 3_600_000;
 const SESSIONS_SHOWN = 8;
-const INBOX_SHOWN = 20;
+// The page's most: a request past it would look answered to `Suggesting`.
+const INBOX_SHOWN = 100;
 
 /** How one source stands. */
 export type SourceRead =
@@ -184,7 +185,8 @@ interface InboxRow {
 	readonly place: string;
 }
 
-function useInboxGathered(): Gathered {
+/** What waits for the person's answer in the Inbox, as it answers. */
+export function useInboxGathered(): Gathered {
 	const hold = useHeld(RequestInbox, {}, REVISION);
 	const [rows, setRows] = useState<{
 		readonly revision: string;

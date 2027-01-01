@@ -67,6 +67,8 @@ const DayStore = daybookPlugin.local("day-store", {
 		tick: method(obj({ ...Key, id: Id, done: bool() })),
 		remove: method(obj({ ...Key, id: Id })),
 		write: method(obj({ ...Key, id: Id, text: Text })),
+		suggest: method(obj({ ...Key, id: Id, because: Text })),
+		notYet: method(obj({ ...Key, id: Id })),
 		startDraft: method(obj({ ...Key, again: bool() }), bool()),
 		putDraft: method(obj({ ...Key, put: union([obj({ goals: arr(NewGoal) }), obj({ error: Text })]) })),
 		takeDraft: method(obj({ ...Key, ids: arr(Id) })),
@@ -117,6 +119,32 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 					ctx,
 				);
 			},
+			suggest: async ({ id, because, ...key }, ctx) =>
+				update(
+					key,
+					(day) => ({
+						...day,
+						goals: day.goals.map((g) =>
+							g.id === id && g.state.kind === "open" && g.state.dismissed !== because
+								? { ...g, state: { kind: "suggested", because, at: epochNow() } }
+								: g,
+						),
+					}),
+					ctx,
+				),
+			notYet: async ({ id, ...key }, ctx) =>
+				update(
+					key,
+					(day) => ({
+						...day,
+						goals: day.goals.map((g) =>
+							g.id === id && g.state.kind === "suggested"
+								? { ...g, state: { kind: "open", dismissed: g.state.because } }
+								: g,
+						),
+					}),
+					ctx,
+				),
 			remove: async ({ id, ...key }, ctx) =>
 				update(key, (day) => ({ ...day, goals: day.goals.filter((g) => g.id !== id) }), ctx),
 			write: async ({ id, text, ...key }, ctx) =>
@@ -200,6 +228,8 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 				tick: async ({ id, done }, ctx) => store.tick({ ...key, id, done }, ctx),
 				remove: async ({ id }, ctx) => store.remove({ ...key, id }, ctx),
 				write: async ({ id, text }, ctx) => store.write({ ...key, id, text }, ctx),
+				suggest: async ({ id, because }, ctx) => store.suggest({ ...key, id, because }, ctx),
+				notYet: async ({ id }, ctx) => store.notYet({ ...key, id }, ctx),
 				startDraft: async ({ again }, ctx) => store.startDraft({ ...key, again }, ctx),
 				putDraft: async (put, ctx) => store.putDraft({ ...key, put }, ctx),
 				takeDraft: async ({ ids }, ctx) => store.takeDraft({ ...key, ids }, ctx),

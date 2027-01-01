@@ -11,8 +11,8 @@ import {
 	type PiRoamPrincipal,
 } from "@earendil-works/pi-roam/v1";
 import { People } from "@earendil-works/pi-roam/v1/server";
-import { type HostPulls, Pulls, type PullsRead } from "../contract.ts";
-import { pullsOn, signedInHosts } from "./github.ts";
+import { type HostPulls, type PullEnd, Pulls, type PullsRead } from "../contract.ts";
+import { endsOn, pullsOn, signedInHosts } from "./github.ts";
 
 /** How long what a host said is shown again without asking it. */
 const FRESH_MS = 2 * 60_000;
@@ -59,6 +59,11 @@ export function servePulls(host: FacetHost<PiRoamPrincipal>): void {
 			return {
 				pulls: self.derive([pulls], ([read]) => read),
 				refresh: async (_args, ctx) => ask(ctx, true),
+				ends: async ({ urls }, ctx) => {
+					const owner = await (await ctx.get(People, {})).owner({}, ctx);
+
+					return owner.person === person ? endsOf(urls) : urls.map((url) => ({ url, end: null }));
+				},
 			};
 		},
 		{
@@ -95,4 +100,17 @@ async function askAll(show: (read: PullsRead) => void): Promise<void> {
 		}),
 	);
 	last = { at: epochNow(), read: { kind: "hosts", hosts } };
+}
+
+/** How `urls` ended, each host asked at once; a host that fails says nothing of its own. */
+async function endsOf(urls: readonly string[]): Promise<PullEnd[]> {
+	const byHost = Map.groupBy(urls, (url) => URL.parse(url)?.hostname ?? "");
+	const ended = await Promise.all(
+		[...byHost].map(async ([name, on]) =>
+			name === "" ? [] : endsOn(name, on).catch(() => on.map((url) => ({ url, end: null }))),
+		),
+	);
+	const found = new Map(ended.flat().map((each) => [each.url, each]));
+
+	return urls.map((url) => found.get(url) ?? { url, end: null });
 }

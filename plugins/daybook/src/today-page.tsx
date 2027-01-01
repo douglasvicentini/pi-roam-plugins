@@ -16,6 +16,7 @@ import {
 	plugin,
 	RefreshIcon,
 	SheetFrame,
+	TaskAltIcon,
 	useAction,
 	useLinks,
 	useMessages,
@@ -280,9 +281,23 @@ function GoalRow({ goal, send }: { readonly goal: Goal; readonly send: Send }): 
 	const { t } = useMessages(messages);
 	const acting = useAction();
 	const menu = usePopup();
+	const desk = useDesk();
 	const [editing, setEditing] = useState<string | undefined>(undefined);
-	const { id, text, why, state } = goal;
+	const { id, text, why, state, source } = goal;
 	const act = (change: (context: Context) => Promise<null>) => void acting.run(change);
+
+	/** Ticks the goal, and the Desk todo it came from with it. */
+	const tick = (done: boolean) => {
+		act(async (context) => {
+			await send.tick({ id, done }, context);
+
+			if (source?.kind === "desk") {
+				await desk?.finish({ id: source.id, done }, context);
+			}
+
+			return null;
+		});
+	};
 
 	return (
 		<li className={styles["goal"]} data-goal={state.kind}>
@@ -291,9 +306,7 @@ function GoalRow({ goal, send }: { readonly goal: Goal; readonly send: Send }): 
 				checked={state.kind === "done"}
 				className={styles["tick"]}
 				disabled={acting.pending}
-				onCheckedChange={(next) => {
-					act(async (context) => send.tick({ id, done: next }, context));
-				}}
+				onCheckedChange={tick}
 			>
 				<CheckIcon />
 			</Checkbox.Root>
@@ -337,7 +350,31 @@ function GoalRow({ goal, send }: { readonly goal: Goal; readonly send: Send }): 
 					</form>
 				)}
 				{why === "" ? null : <small>{why}</small>}
-				{goal.source === null ? null : <SourceLink source={goal.source} />}
+				{source === null ? null : <SourceLink source={source} />}
+				{state.kind === "suggested" ? (
+					<div className={styles["suggest"]} data-suggested="">
+						<TaskAltIcon />
+						<span>{t("looksDone", state.because)}</span>
+						<Button
+							density="compact"
+							hierarchy="secondary"
+							onClick={() => {
+								tick(true);
+							}}
+						>
+							{t("yesDone")}
+						</Button>
+						<Button
+							density="compact"
+							hierarchy="tertiary"
+							onClick={() => {
+								act(async (context) => send.notYet({ id }, context));
+							}}
+						>
+							{t("notYet")}
+						</Button>
+					</div>
+				) : null}
 				<ErrorLine text={acting.error} />
 			</div>
 			<Menu.Root popup={menu}>

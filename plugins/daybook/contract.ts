@@ -9,6 +9,7 @@ import {
 	nul,
 	obj,
 	oneOf,
+	opt,
 	PersonId,
 	Server,
 	Session,
@@ -40,11 +41,12 @@ export const Source = union([
 export type Source = Static<typeof Source>;
 
 /**
- * How far a goal is: `open`; `suggested` when its source reached its end and the person hasn't confirmed yet (`because`
- * says what happened); `done` once they did.
+ * How far a goal is: `open` (`dismissed`: the suggestion the person said "not yet" to, not made again); `suggested`
+ * when its source reached its end and the person hasn't confirmed yet (`because` says what happened); `done` once they
+ * did.
  */
 export const GoalState = union([
-	obj({ kind: oneOf("open") }),
+	obj({ kind: oneOf("open"), dismissed: opt(str({ max: TEXT_MAX })) }),
 	obj({ kind: oneOf("suggested"), because: str({ max: TEXT_MAX }), at: EpochMs }),
 	obj({ kind: oneOf("done"), at: EpochMs }),
 ]);
@@ -139,6 +141,10 @@ export const DayOf = daybookPlugin.remote("day", {
 		/** Marks a goal done, or open again. */
 		tick: method(obj({ id: Id, done: bool() }), nul()),
 		remove: method(obj({ id: Id }), nul()),
+		/** Marks an open goal as looking done, saying why; never done until the person says so. */
+		suggest: method(obj({ id: Id, because: Text }), nul()),
+		/** Takes a suggestion back: the goal is open again, and the same suggestion isn't made again. */
+		notYet: method(obj({ id: Id }), nul()),
 		/** Adds a line to the journal; the same `id` again changes nothing. */
 		write: method(obj({ id: Id, text: Text }), nul()),
 		/**
@@ -209,6 +215,15 @@ export const PullsRead = union([
 /** What GitHub says waits on the caller (see `PullsRead`). */
 export type PullsRead = Static<typeof PullsRead>;
 
+/** How a pull request ended for the person: merged or closed, or reviewed by them, at `at` (ISO 8601). */
+export const PullEnd = obj({
+	url: str({ max: 2000 }),
+	end: union([nul(), obj({ kind: oneOf("merged", "closed", "reviewed"), at: str({ max: 40 }) })]),
+});
+
+/** How a pull request ended (see `PullEnd`). */
+export type PullEnd = Static<typeof PullEnd>;
+
 export const Pulls = daybookPlugin.remote("pulls", {
 	version: 1,
 	params: {},
@@ -218,6 +233,8 @@ export const Pulls = daybookPlugin.remote("pulls", {
 	methods: {
 		/** Asks every host again. */
 		refresh: method(obj({}), nul()),
+		/** How the pull requests `urls` ended; `end: null` for one still open, or one its host didn't say of. */
+		ends: method(obj({ urls: arr(str({ max: 2000 }), { max: 20 }) }), arr(PullEnd)),
 	},
 });
 
