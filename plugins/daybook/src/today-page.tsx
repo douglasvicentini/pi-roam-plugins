@@ -11,6 +11,7 @@ import {
 	EditIcon,
 	ErrorLine,
 	Menu,
+	MenuBookIcon,
 	MoreHorizIcon,
 	NotAvailable,
 	OpenInNewIcon,
@@ -43,6 +44,7 @@ import { daybookPlugin } from "../plugin.ts";
 import { CloseDay, CloseNudge } from "./close-day.tsx";
 import { useDesk, useToday } from "./day-here.ts";
 import { useFollowUps } from "./follow-ups.ts";
+import { JournalView } from "./journal.tsx";
 import { useMorningDraft } from "./morning.ts";
 import { NotPicked } from "./not-picked.tsx";
 import styles from "./today.module.css";
@@ -102,18 +104,26 @@ export function TodayPage({ close }: ModalRouteProps): ReactNode {
 
 function Body(): ReactNode {
 	const hold = useToday();
-	const [closing, setClosing] = useState<string>();
+	const [view, setView] = useState<{ readonly kind: "close"; readonly date: string } | { readonly kind: "journal" }>();
+	const back = () => {
+		setView(undefined);
+	};
 
-	if (closing !== undefined) {
-		return (
-			<CloseDay
-				back={() => {
-					setClosing(undefined);
-				}}
-				date={closing}
-			/>
-		);
+	if (view?.kind === "close") {
+		return <CloseDay back={back} date={view.date} />;
 	}
+
+	if (view?.kind === "journal") {
+		return <JournalView back={back} />;
+	}
+
+	const setClosing = (date: string) => {
+		setView({ kind: "close", date });
+	};
+
+	const openJournal = () => {
+		setView({ kind: "journal" });
+	};
 
 	switch (hold.kind) {
 		case "loading":
@@ -127,12 +137,13 @@ function Body(): ReactNode {
 				</div>
 			);
 		case "ready":
-			return <Ready close={setClosing} day={hold.held.data.day} send={hold.held.plain} />;
+			return <Ready close={setClosing} day={hold.held.data.day} journal={openJournal} send={hold.held.plain} />;
 	}
 }
 
 const DAY = ["day"] as const;
 const DAY_MS = 24 * 3_600_000;
+const FRIDAY = 5;
 
 /** The reminder that the Day before wasn't closed, with its goals or journal, or that today is past its end. */
 function Nudges({ day, close }: { readonly day: Day; readonly close: (date: string) => void }): ReactNode {
@@ -173,9 +184,10 @@ interface ReadyProps {
 	readonly day: Day;
 	readonly send: Send;
 	readonly close: (date: string) => void;
+	readonly journal: () => void;
 }
 
-function Ready({ day, send, close }: ReadyProps): ReactNode {
+function Ready({ day, send, close, journal }: ReadyProps): ReactNode {
 	const { t } = useMessages(messages);
 	const gathered = useFollowUps();
 	const draftAgain = useMorningDraft(day, send, gathered);
@@ -250,6 +262,9 @@ function Ready({ day, send, close }: ReadyProps): ReactNode {
 					}}
 				>
 					{t(day.closedAt === null ? "closeTheDay" : "seeClosedDay")}
+				</Button>
+				<Button data-open-journal="" hierarchy="tertiary" iconStart={<MenuBookIcon />} onClick={journal}>
+					{t(new Date().getDay() === FRIDAY ? "yourWeek" : "journalButton")}
 				</Button>
 			</div>
 		</div>

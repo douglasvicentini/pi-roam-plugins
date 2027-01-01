@@ -498,3 +498,120 @@
 .nudge span {
 	flex: 1 1 14rem;
 }
+
+.heat {
+	display: grid;
+	grid-template-columns: auto 1fr;
+	gap: 6px 8px;
+	overflow-x: auto;
+}
+
+.heatDays {
+	display: grid;
+	grid-template-rows: repeat(5, 13px);
+	gap: 3px;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	font-size: 11px;
+	line-height: 13px;
+}
+
+.heatGrid {
+	display: grid;
+	grid-auto-columns: 13px;
+	grid-auto-flow: column;
+	grid-template-rows: repeat(5, 13px);
+	gap: 3px;
+}
+
+.heatCell {
+	border-radius: 3px;
+	background: var(--semantic-color-border-secondary);
+}
+
+.heatCell[data-level="1"] {
+	background: color-mix(in oklab, var(--semantic-color-text-information) 30%, var(--semantic-color-background-canvas));
+}
+
+.heatCell[data-level="2"] {
+	background: color-mix(in oklab, var(--semantic-color-text-information) 52%, var(--semantic-color-background-canvas));
+}
+
+.heatCell[data-level="3"] {
+	background: color-mix(in oklab, var(--semantic-color-text-information) 76%, var(--semantic-color-background-canvas));
+}
+
+.heatCell[data-level="4"] {
+	background: var(--semantic-color-text-information);
+}
+
+.heatCell[data-level="future"] {
+	visibility: hidden;
+}
+
+.heatCell[data-today] {
+	outline: 2px solid var(--semantic-color-text-primary);
+	outline-offset: 1px;
+}
+
+.heatNote {
+	grid-column: 2;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.stats {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+	border-block: 1px solid var(--semantic-color-border-secondary);
+}
+
+.stat {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 10px 12px;
+}
+
+.stat strong {
+	font-size: 1.5rem;
+	font-variant-numeric: tabular-nums;
+	font-weight: var(--semantic-font-weight-ui-emphasis);
+}
+
+.stat small {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	white-space: nowrap;
+}
+
+.best {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: 0;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
+.best svg {
+	inline-size: 16px;
+	block-size: 16px;
+}
+
+.dayRow {
+	display: grid;
+	grid-template-columns: 6.5rem 1fr auto;
+	align-items: baseline;
+	gap: 2px 12px;
+	padding-block: 8px;
+	border-block-end: 1px solid var(--semantic-color-border-secondary);
+}
+
+.dayDate,
+.dayStats {
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}

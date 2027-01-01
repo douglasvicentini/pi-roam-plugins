@@ -13,8 +13,10 @@ import {
 	epochNow,
 	eq,
 	type FacetHost,
+	gte,
 	invalid,
 	json,
+	lte,
 	method,
 	nul,
 	obj,
@@ -35,12 +37,15 @@ import {
 	DaybookSession,
 	DayDate,
 	DayOf,
+	type DaySummary,
 	DEFAULT_SETTINGS,
 	DRAFT_MS,
 	Draft,
 	GOALS_MAX,
 	Goal,
 	Harvest,
+	JOURNAL_DAYS,
+	Journal,
 	JournalLine,
 	Learning,
 	NewGoal,
@@ -84,7 +89,7 @@ const DayStore = daybookPlugin.local("day-store", {
 				title: str(),
 				closedAt: opt(EpochMs),
 			}),
-			{ of: obj(Key) },
+			{ of: obj(Key), between: obj({ person: PersonId, from: DayDate, to: DayDate }) },
 		),
 		add: method(obj({ ...Key, goal: NewGoal, swapOut: union([Id, nul()]) })),
 		edit: method(obj({ ...Key, id: Id, text: Text })),
@@ -117,6 +122,8 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 		const rows = self.table(Rows);
 		const of = ({ person, date }: { person: PersonId; date: string }) =>
 			query(Rows).where((row) => and(eq(row.person, person), eq(row.date, date)));
+		const between = ({ person, from, to }: { person: PersonId; from: string; to: string }) =>
+			query(Rows).where((row) => and(eq(row.person, person), gte(row.date, from), lte(row.date, to)));
 
 		type At = { person: PersonId; date: string };
 
@@ -139,7 +146,7 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 			}, ctx);
 
 		return {
-			rows: self.queries(rows, { map: ({ person: _person, ...day }) => day }, { of }),
+			rows: self.queries(rows, { map: ({ person: _person, ...day }) => day }, { of, between }),
 			add: async ({ goal, swapOut, ...key }, ctx) =>
 				update(key, (day) => ({ ...day, goals: added(day.goals, goal, swapOut) }), ctx),
 			edit: async ({ id, text, ...key }, ctx) =>
@@ -502,4 +509,47 @@ export function serveAgentDays(host: FacetHost<PiRoamPrincipal>): void {
 				),
 		},
 	);
+}
+
+/** Serves `Journal`: a person's Days in a range, summed up. */
+export function serveJournal(host: FacetHost<PiRoamPrincipal>): void {
+	host.serve(
+		Journal,
+		({ from, to }, _principal, { person }, self) => {
+			const store = self.get(DayStore, {});
+
+			return {
+				days: self.derive(
+					[self.liveQuery(store.rows.between, { person, from, to }, { first: JOURNAL_DAYS })],
+					([{ rows: found }]) =>
+						found
+							.map((row) => summaryOf({ ...row, harvest: row.harvest ?? null, closedAt: row.closedAt ?? null }))
+							.sort((a, b) => b.date.localeCompare(a.date)),
+				),
+			};
+		},
+		{
+			admit: (_params, principal) =>
+				constant(
+					principal.kind === "person" ? allow({ person: principal.person }) : deny("a journal is a person's"),
+				),
+		},
+	);
+}
+
+function summaryOf(day: Day): DaySummary {
+	const results = day.harvest?.kind === "kept" ? day.harvest.results : [];
+	const done = day.goals.filter(({ state }) => state.kind === "done");
+
+	return {
+		date: day.date,
+		title: day.title,
+		goals: day.goals.length,
+		done: done.length,
+		pullsDone: done.filter(({ source }) => source?.kind === "pr").length,
+		kept: results.filter(({ outcome }) => outcome === "kept").length,
+		sent: results.filter(({ outcome }) => outcome === "sent").length,
+		lines: day.journal.length,
+		closed: day.closedAt !== null,
+	};
 }

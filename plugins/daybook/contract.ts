@@ -418,3 +418,33 @@ export const AgentDay = daybookPlugin.remote("agent-day", {
 		suggest: method(obj({ id: Id, because: Text }), bool()),
 	},
 });
+
+/** A Day in the journal: its title, how its goals went and what was kept of it. */
+export const DaySummary = obj({
+	date: DayDate,
+	title: str({ max: 200 }),
+	goals: int({ min: 0, max: GOALS_MAX }),
+	done: int({ min: 0, max: GOALS_MAX }),
+	/** Of them, goals that came from a pull request. */
+	pullsDone: int({ min: 0, max: GOALS_MAX }),
+	/** Learnings kept (in a memory or the journal) or sent to Nebula. */
+	kept: int({ min: 0 }),
+	sent: int({ min: 0 }),
+	lines: int({ min: 0 }),
+	closed: bool(),
+});
+
+/** A Day in the journal (see `DaySummary`). */
+export type DaySummary = Static<typeof DaySummary>;
+
+/** The most days the journal shows at once: about half a year of workdays. */
+export const JOURNAL_DAYS = 200;
+
+/** The caller's Days from `from` to `to`, the newest first, each summed up. */
+export const Journal = daybookPlugin.remote("journal", {
+	version: 1,
+	params: { from: DayDate, to: DayDate },
+	hostAddress: () => Server(),
+	admission: obj({ person: PersonId }),
+	state: { days: whileFollowed(arr(DaySummary, { max: JOURNAL_DAYS })) },
+});
