@@ -28,10 +28,11 @@ import {
 	type Tx,
 	union,
 } from "@earendil-works/pi-roam/v1";
-import { People, Things } from "@earendil-works/pi-roam/v1/server";
+import { People, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import {
 	AgentDay,
 	Day,
+	DaybookSession,
 	DayDate,
 	DayOf,
 	DEFAULT_SETTINGS,
@@ -47,6 +48,7 @@ import {
 } from "../contract.ts";
 import { daybookPlugin } from "../plugin.ts";
 import { dateAt } from "./dates.ts";
+import { sendToNebula } from "./nebula.ts";
 
 const Key = { person: PersonId, date: DayDate };
 // A table column can't hold a pattern: the remote's params check the date.
@@ -102,6 +104,8 @@ const DayStore = daybookPlugin.local("day-store", {
 		),
 		close: method(obj({ ...Key, title: str(), results: arr(Result) })),
 		sent: method(obj({ ...Key, id: Id, outcome: oneOf("sent", "failed"), detail: str() })),
+		/** Marks the learnings `ids` that wait for Nebula as being sent. */
+		sending: method(obj({ ...Key, ids: arr(Id) })),
 	},
 });
 
@@ -302,6 +306,25 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 					},
 					ctx,
 				),
+			sending: async ({ ids, ...key }, ctx) =>
+				update(
+					key,
+					(day) =>
+						day.harvest?.kind === "kept"
+							? {
+									...day,
+									harvest: {
+										...day.harvest,
+										results: day.harvest.results.map((result) =>
+											ids.includes(result.id) && result.outcome === "waiting"
+												? { ...result, detail: SENDING }
+												: result,
+										),
+									},
+								}
+							: day,
+					ctx,
+				),
 			sent: async ({ id, outcome, detail, ...key }, ctx) =>
 				update(
 					key,
@@ -326,9 +349,11 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 
 	host.serve(
 		DayOf,
-		({ date }, _principal, { person }, self) => {
+		({ date }, principal, { person }, self) => {
 			const store = self.get(DayStore, {});
+			const runtime = self.registry(ServerRuntime);
 			const key = { person, date };
+			const name = principal.kind === "person" ? principal.name : "";
 
 			return {
 				day: self.derive([self.liveQuery(store.rows.of, key, { first: 1 })], ([{ rows: found }]) => {
@@ -350,6 +375,37 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 				putHarvest: async (put, ctx) => store.putHarvest({ ...key, put }, ctx),
 				close: async ({ title, results }, ctx) => store.close({ ...key, title, results }, ctx),
 				sent: async ({ id, outcome, detail }, ctx) => store.sent({ ...key, id, outcome, detail }, ctx),
+				toNebula: async (_args, ctx) => {
+					const day = await store.day(key, ctx);
+					const learnings =
+						day.harvest?.kind === "kept"
+							? day.harvest.results.filter(
+									({ target, outcome, detail }) =>
+										target === "nebula" && outcome === "waiting" && detail !== SENDING,
+								)
+							: [];
+
+					if (learnings.length === 0) {
+						return 0;
+					}
+
+					const session = await (await ctx.get(DaybookSession, {})).ensure({}, ctx);
+					await store.sending({ ...key, ids: learnings.map(({ id }) => id) }, ctx);
+					await sendToNebula(
+						runtime.value,
+						{ person: { person, name }, session, date, learnings },
+						async (results, root) => {
+							const rows = await root.get(DayStore, {});
+
+							for (const result of results) {
+								await rows.sent({ ...key, ...result }, root);
+							}
+						},
+						ctx,
+					);
+
+					return learnings.length;
+				},
 			};
 		},
 		{
@@ -360,6 +416,9 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 }
 
 const OPEN = { kind: "open" } as const;
+
+/** What a learning waiting for Nebula says while its Daybook session submits it. */
+const SENDING = "The Daybook session is submitting it";
 
 function empty(): Changed {
 	return { goals: [], journal: [], draft: null, harvest: null, title: "", closedAt: null };

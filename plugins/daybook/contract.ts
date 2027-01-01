@@ -224,6 +224,11 @@ export const DayOf = daybookPlugin.remote("day", {
 		close: method(obj({ title: str({ max: 200 }), results: arr(Result, { max: 30 }) }), nul()),
 		/** What came of a learning sent to Nebula after the Day closed. */
 		sent: method(obj({ id: Id, outcome: oneOf("sent", "failed"), detail: str({ max: TEXT_MAX }) }), nul()),
+		/**
+		 * Has the caller's Daybook session send the closed Day's learnings that wait for Nebula; answers how many. What
+		 * comes of each comes to the Day as the session answers.
+		 */
+		toNebula: method(obj({}), int({ min: 0 })),
 	},
 });
 
@@ -342,7 +347,7 @@ export type Digest = Static<typeof Digest>;
 /** The longest digest of a session. */
 export const DIGEST_MAX = 6000;
 
-/** What the caller's sessions said between `since` and `until`: their final answers and the people's messages. */
+/** What the caller's sessions said between `since` and `until`: their agents' final answers. */
 export const Digests = daybookPlugin.remote("digests", {
 	version: 1,
 	params: {},

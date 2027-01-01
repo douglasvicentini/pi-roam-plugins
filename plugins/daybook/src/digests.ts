@@ -1,6 +1,6 @@
 // Serves `Digests`: what a person's sessions said on a Day, for its harvest. Only sessions the person may read, read as
-// the server through `SessionControl.answer` (the final answers and the messages, never tool output), each cut to its
-// newest `DIGEST_MAX` characters.
+// the server through `SessionControl.answer` (the agent's final answers, never tool output), each cut to its newest
+// `DIGEST_MAX` characters.
 import {
 	allow,
 	type Ctx,
@@ -12,7 +12,7 @@ import {
 	type SessionId,
 	until,
 } from "@earendil-works/pi-roam/v1";
-import { SessionAccess } from "@earendil-works/pi-roam/v1/server";
+import { ServerRuntime, SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { DIGEST_MAX, type Digest, Digests } from "../contract.ts";
 
@@ -22,7 +22,8 @@ const ENTRIES = 100;
 export function serveDigests(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(
 		Digests,
-		(_params, _principal, { person }, _self) => {
+		(_params, _principal, { person }, self) => {
+			const runtime = self.registry(ServerRuntime);
 			const callerKey = callerKeyOf({ kind: "person", person });
 
 			const digestOf = async (session: SessionId, since: number, upTo: number, ctx: Ctx): Promise<Digest[]> => {
@@ -47,13 +48,15 @@ export function serveDigests(host: FacetHost<PiRoamPrincipal>): void {
 			};
 
 			return {
-				of: async ({ sessions, since, until: upTo }, ctx) => {
-					const digests = await Promise.all(
-						sessions.map(async (session) => digestOf(session, since, upTo, ctx).catch(() => [])),
-					);
+				of: async ({ sessions, since, until: upTo }, ctx) =>
+					// `SessionControl` answers the server alone: read as it, once the person's own Read is checked.
+					runtime.value.host.root(async (root) => {
+						const digests = await Promise.all(
+							sessions.map(async (session) => digestOf(session, since, upTo, root).catch(() => [])),
+						);
 
-					return digests.flat();
-				},
+						return digests.flat();
+					}, ctx),
 			};
 		},
 		{

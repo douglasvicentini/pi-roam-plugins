@@ -86,7 +86,8 @@ export const messages = daybookPlugin.messages({
 		closedSummary: (done: number, goals: number, kept: number) =>
 			`${String(done)} of ${String(goals)} goals · ${String(kept)} kept`,
 		whereWent: "Where they went",
-		waitingFor: (where: string) => `Waiting for ${where}`,
+		waitingFor: (where: string) => (where === "Nebula" ? "Waiting to be sent to Nebula" : where),
+		sendToNebula: (count: number) => (count === 1 ? "Send 1 to Nebula" : `Send ${String(count)} to Nebula`),
 		yesterdayOpen: "Yesterday wasn't closed: what you learned there waits to be kept.",
 		pastEnd: (hour: string) => `It's past ${hour}. Close the day to keep what you learned.`,
 		openPull: "Open on GitHub",

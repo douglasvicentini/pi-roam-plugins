@@ -80,7 +80,7 @@ function Closing({ day, send }: { readonly day: Day; readonly send: Send }): Rea
 	}
 
 	return harvest.kind === "kept" ? (
-		<Closed day={day} harvest={harvest} />
+		<Closed day={day} harvest={harvest} send={send} />
 	) : (
 		<Choose day={day} harvest={harvest} send={send} />
 	);
@@ -265,14 +265,18 @@ function LearningRow({ item, isKept, target, keep, to }: LearningRowProps): Reac
 	);
 }
 
-function Closed({
-	day,
-	harvest,
-}: {
+interface ClosedProps {
 	readonly day: Day;
 	readonly harvest: Extract<Harvest, { kind: "kept" }>;
-}): ReactNode {
+	readonly send: Send;
+}
+
+function Closed({ day, harvest, send }: ClosedProps): ReactNode {
 	const { t } = useMessages(messages);
+	const sending = useAction();
+	const toNebula = harvest.results.filter(
+		({ target, outcome, detail }) => target === "nebula" && outcome === "waiting" && detail === "Nebula",
+	);
 	const done = day.goals.filter(({ state }) => state.kind === "done").length;
 
 	return (
@@ -315,6 +319,19 @@ function Closed({
 						))}
 					</ul>
 				</section>
+			)}
+			{toNebula.length === 0 ? null : (
+				<div className={styles["acts"]}>
+					<ErrorLine text={sending.error} />
+					<Button
+						data-to-nebula=""
+						hierarchy="primary"
+						onClick={() => void sending.run(async (context) => send.toNebula({}, context))}
+						pending={sending.pending}
+					>
+						{t("sendToNebula", toNebula.length)}
+					</Button>
+				</div>
 			)}
 		</>
 	);
