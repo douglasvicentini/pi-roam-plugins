@@ -5,6 +5,8 @@ import {
 	arr,
 	bool,
 	type Context,
+	type Ctx,
+	callerKeyOf,
 	constant,
 	deny,
 	EpochMs,
@@ -25,8 +27,22 @@ import {
 	type Tx,
 	union,
 } from "@earendil-works/pi-roam/v1";
-import { type Day, DayDate, DayOf, DRAFT_MS, Draft, GOALS_MAX, Goal, JournalLine, NewGoal } from "../contract.ts";
+import { People, Things } from "@earendil-works/pi-roam/v1/server";
+import {
+	AgentDay,
+	Day,
+	DayDate,
+	DayOf,
+	DEFAULT_SETTINGS,
+	DRAFT_MS,
+	Draft,
+	GOALS_MAX,
+	Goal,
+	JournalLine,
+	NewGoal,
+} from "../contract.ts";
 import { daybookPlugin } from "../plugin.ts";
+import { dateAt } from "./dates.ts";
 
 const Key = { person: PersonId, date: DayDate };
 // A table column can't hold a pattern: the remote's params check the date.
@@ -68,6 +84,8 @@ const DayStore = daybookPlugin.local("day-store", {
 		remove: method(obj({ ...Key, id: Id })),
 		write: method(obj({ ...Key, id: Id, text: Text })),
 		suggest: method(obj({ ...Key, id: Id, because: Text })),
+		/** The Day of `person` on `date`, empty when it has none. */
+		day: method(obj(Key), Day),
 		notYet: method(obj({ ...Key, id: Id })),
 		startDraft: method(obj({ ...Key, again: bool() }), bool()),
 		putDraft: method(obj({ ...Key, put: union([obj({ goals: arr(NewGoal) }), obj({ error: Text })]) })),
@@ -119,6 +137,7 @@ export function serveDays(host: FacetHost<PiRoamPrincipal>): void {
 					ctx,
 				);
 			},
+			day: async (key, ctx) => ({ date: key.date, ...(await self.tx(async (tx) => read(tx, key), ctx)) }),
 			suggest: async ({ id, because, ...key }, ctx) =>
 				update(
 					key,
@@ -275,4 +294,55 @@ function added(goals: readonly Goal[], goal: NewGoal, swapOut: string | null): G
 	}
 
 	return [...goals, fresh];
+}
+
+/** Serves `AgentDay`: the owner's Day today, for the agents of a session the owner is in. */
+export function serveAgentDays(host: FacetHost<PiRoamPrincipal>): void {
+	host.serve(
+		AgentDay,
+		(_params, _principal, { session }, self) => {
+			const store = self.get(DayStore, {});
+
+			/** The owner and today's date, when the owner is in `session`. */
+			const ownerHere = async (ctx: Ctx): Promise<{ person: PersonId; date: string } | undefined> => {
+				const { person } = await (await ctx.get(People, {})).owner({}, ctx);
+				const callerKey = callerKeyOf({ kind: "person", person });
+				const seen = await (await ctx.get(Things, {})).answerOf(
+					{ workspace: session, thing: session, callerKey },
+					ctx,
+				);
+
+				return seen === null ? undefined : { person, date: dateAt(new Date(), DEFAULT_SETTINGS.dayStartsAt) };
+			};
+
+			return {
+				read: async (_args, ctx) => {
+					const at = await ownerHere(ctx);
+
+					if (at === undefined) {
+						return null;
+					}
+
+					return store.day(at, ctx);
+				},
+				suggest: async ({ id, because }, ctx) => {
+					const at = await ownerHere(ctx);
+
+					if (at === undefined) {
+						return false;
+					}
+
+					await store.suggest({ ...at, id, because }, ctx);
+
+					return true;
+				},
+			};
+		},
+		{
+			admit: (_params, principal) =>
+				constant(
+					principal.kind === "worker" ? allow({ session: principal.session }) : deny("for a session's agents"),
+				),
+		},
+	);
 }

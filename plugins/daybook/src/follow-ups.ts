@@ -14,7 +14,8 @@ import { useHeld, useHost } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useState } from "react";
 import { DEFAULT_SETTINGS, type FollowUp, type FollowUpGroup, type Pull, Pulls, type PullsRead } from "../contract.ts";
 import { Desk, type Kept } from "./adhd/contract.ts";
-import { dayStart, useDate } from "./dates.ts";
+import { dayStart } from "./dates.ts";
+import { useDate } from "./day-here.ts";
 
 const DAY_MS = 24 * 3_600_000;
 const SESSIONS_SHOWN = 8;

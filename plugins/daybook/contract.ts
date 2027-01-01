@@ -19,6 +19,7 @@ import {
 	union,
 	whileFollowed,
 } from "@earendil-works/pi-roam/v1";
+import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { daybookPlugin } from "./plugin.ts";
 
 /** A day where the person is, such as `2026-01-31`. */
@@ -279,4 +280,26 @@ export const Drafter = daybookPlugin.remote("drafter", {
 		),
 	},
 	ticks: { send: { gives: ["draft"] } },
+});
+
+/** The agents' tools, one switch each: the last part of each tool's name (`doug__daybook__tools__today`). */
+export const TOOL_SWITCHES = ["today", "suggest"] as const;
+
+/** The agents' tools, switchable per place. */
+export const ToolsKind = daybookPlugin.thing("tools", toolSwitches(TOOL_SWITCHES, "Daybook"));
+
+/**
+ * Today's Day of this machine's owner, for the agents of a session they are in: the person `gh` and the Day are kept
+ * for. `null` in a session the owner isn't in.
+ */
+export const AgentDay = daybookPlugin.remote("agent-day", {
+	version: 1,
+	params: {},
+	hostAddress: () => Server(),
+	admission: obj({ session: SessionId }),
+	methods: {
+		read: method(obj({}), union([Day, nul()])),
+		/** Marks an open goal as looking done, saying why; the person confirms it. */
+		suggest: method(obj({ id: Id, because: Text }), bool()),
+	},
 });

@@ -5,6 +5,11 @@ import { daybookPlugin } from "./plugin.ts";
 export const messages = daybookPlugin.messages({
 	en: {
 		today: "Today",
+		toolsTitle: "Daybook",
+		toolsNote: "Agents can read today's goals of this machine's owner and say one looks done.",
+		toolsHidden: "Disabled here: agents here and below get no Daybook tools.",
+		toolToday: "Read today's goals",
+		toolSuggest: "Say a goal looks done",
 		openToday: "Open today",
 		close: "Close",
 		goals: "Goals",
