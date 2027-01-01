@@ -14,13 +14,17 @@ import {
 	type CheckRequestInput,
 	type LessonId,
 	LessonKind,
+	type LessonState,
 	LessonView,
+	type PlanReviewAnswer,
+	type PlanReviewInput,
 	type SettledCheck,
 } from "../contract.ts";
 import { CheckCard } from "../src/ui/check-card.tsx";
 import { TutorSlashSource } from "../src/ui/composer-parts.tsx";
 import { GradedCheckCard } from "../src/ui/graded-card.tsx";
 import { type LESSON_READ, LessonHoldView } from "../src/ui/plan-pane.tsx";
+import { PlanReviewCard } from "../src/ui/plan-review-card.tsx";
 
 const SESSION_ID = "01900000-0000-7000-8000-000000000010" as SessionId;
 const LESSON_ID = "01900000-0000-7000-8000-000000000020" as LessonId;
@@ -268,14 +272,13 @@ it("renders all 4 Hold states distinctly in LessonHoldView without repurposing W
 	assert.equal(document.querySelector('[data-tutor-node="slope"]')?.getAttribute("data-status"), "visited");
 	assert.equal(document.querySelector('[data-tutor-node="chain"]')?.getAttribute("data-status"), "current");
 	assert.equal(document.querySelector('[data-tutor-node="goal"]')?.getAttribute("data-status"), "upcoming");
-	assert.equal(document.querySelectorAll("[data-tutor-edge]").length, 2, "a chain keeps its connectors");
 
 	// Toggle mechanic to Free recall.
 	await page.user.click(await page.screen.findByRole("button", { name: "Free recall" }));
 	await waitFor(() => assert.equal(toggledTo, "recall"));
 });
 
-it("draws a branching plan without connectors between independent foundations", async () => {
+it("names a step's prerequisites by their numbers in teaching order", async () => {
 	const page = await componentPage({ as: "participant" });
 	type LessonHold = Hold<(typeof LessonKind)["contract"], typeof LESSON_READ>;
 	const hold = {
@@ -315,8 +318,8 @@ it("draws a branching plan without connectors between independent foundations", 
 		assert.ok(found);
 		return found;
 	});
-	assert.match(mid.textContent ?? "", /after: Slopes, Sums/);
-	assert.equal(document.querySelectorAll("[data-tutor-edge]").length, 0);
+	assert.match(mid.textContent ?? "", /needs 1, 2/);
+	assert.equal(document.querySelector("[data-tutor-know-it]"), null, "no marks without edit access");
 });
 
 it("opens a real LessonKind Thing view via componentPage and switches mechanic live", async () => {
@@ -356,4 +359,99 @@ it("suggests /tutor in the composer even on a brand-new draft session", async ()
 		assert.equal(reported?.items[0]?.label, "tutor");
 		assert.equal(reported?.items[0]?.insert, "Start a Tutor lesson on ");
 	});
+});
+
+it("marks a step known from the map during Planning: the row dims and only the goal can't be marked", async () => {
+	const page = await componentPage({ as: "participant" });
+	type LessonHold = Hold<(typeof LessonKind)["contract"], typeof LESSON_READ>;
+	const marks: { nodeId: string; known: boolean }[] = [];
+	const lesson = (known: string[]): LessonState => ({
+		phase: "planning",
+		mechanic: "mc",
+		goal: "Weight updates",
+		plan: {
+			mermaid: "graph TD\n  slope[Local slope] --> chain[Chain rule] --> goal[Weight updates]",
+			nodes: [
+				{ id: "slope", label: "Local slope" },
+				{ id: "chain", label: "Chain rule" },
+				{ id: "goal", label: "Weight updates" },
+			],
+			edges: [
+				{ from: "slope", to: "chain" },
+				{ from: "chain", to: "goal" },
+			],
+			rationale: "You hold derivatives; the chain rule is where it ran out.",
+		},
+		known,
+		visits: [],
+		checks: [],
+	});
+	const hold = (known: string[]) =>
+		({
+			kind: "ready",
+			held: {
+				thing: LESSON_ID as ThingId,
+				workspace: SESSION_ID as WorkspaceId,
+				data: { name: "Backpropagation", lesson: lesson(known) },
+				can: {
+					edit: {
+						setMechanic: async () => lesson(known),
+						markKnown: async (args: { nodeId: string; known: boolean }) => {
+							marks.push(args);
+							return lesson([args.nodeId]);
+						},
+					},
+				},
+			},
+		}) as unknown as LessonHold;
+
+	page.render(<LessonHoldView hold={hold([])} />);
+	await waitFor(() => assert.ok(document.querySelector("[data-tutor-rationale]")));
+	assert.ok(document.querySelector('[data-tutor-node="slope"] [data-tutor-start-here]'));
+	assert.equal(document.querySelector('[data-tutor-know-it="goal"]'), null);
+
+	await page.user.click(document.querySelector<HTMLElement>('[data-tutor-know-it="chain"]')!);
+	await waitFor(() => assert.deepEqual(marks, [{ nodeId: "chain", known: true }]));
+
+	page.render(<LessonHoldView hold={hold(["chain"])} />);
+	await waitFor(() =>
+		assert.equal(document.querySelector('[data-tutor-node="chain"]')?.getAttribute("data-status"), "known"),
+	);
+	assert.equal(document.querySelector('[data-tutor-node="slope"]')?.getAttribute("data-status"), "not_needed");
+	assert.equal(document.querySelector('[data-tutor-know-it="chain"]')?.textContent, "Unmark");
+});
+
+it("answers the plan card: Start lesson carries a note, Send changes needs one", async () => {
+	const page = await componentPage({ as: "participant" });
+	const answers: PlanReviewAnswer[] = [];
+	const props = {
+		request: "01900000-0000-7000-8000-000000000103" as RequestId,
+		input: { lessonId: LESSON_ID, reviewId: "plan_test", conversation: CONVERSATION },
+		compact: true,
+		status: "open",
+		session: SESSION_ID,
+		canAnswer: true,
+		refreshing: false,
+		pending: false,
+		failed: false,
+		answer: async (answer: PlanReviewAnswer) => {
+			answers.push(answer);
+		},
+		decline: async () => {},
+		setDraft: () => {},
+	} as unknown as RequestFormProps<PlanReviewInput, PlanReviewAnswer>;
+
+	page.render(<PlanReviewCard {...props} />);
+	const changes = await page.screen.findByRole("button", { name: "Send changes" });
+	assert.equal(changes.hasAttribute("disabled") || changes.getAttribute("aria-disabled") === "true", true);
+
+	const note = document.querySelector<HTMLTextAreaElement>("[data-tutor-plan-note]");
+	assert.ok(note);
+	await page.user.type(note, "Only CMK.");
+	await page.user.click(changes);
+	await page.user.click(await page.screen.findByRole("button", { name: "Start lesson" }));
+	assert.deepEqual(answers, [
+		{ start: false, note: "Only CMK." },
+		{ start: true, note: "Only CMK." },
+	]);
 });

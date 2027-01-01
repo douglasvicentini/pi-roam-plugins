@@ -32,7 +32,14 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import type { ConversationView, EntryRecord } from "@earendil-works/pi-roam/v1/web";
-import { CheckResultEntry, type LessonId, LessonKind, type SettledCheck } from "../contract.ts";
+import {
+	CheckResultEntry,
+	type LessonId,
+	LessonKind,
+	PlanReviewEntry,
+	type PlanReviewOutcome,
+	type SettledCheck,
+} from "../contract.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -95,6 +102,48 @@ it("grades the learner's answer to a probe and tells the agent in a check result
 		state.checks.map((check) => check.verdict),
 		["correct"],
 	);
+});
+
+it("waits on the plan card: changes keep Planning with the note, Start moves to Teaching and wakes the agent", async () => {
+	const plan = (rationale: string) =>
+		callAnswer("doug__tutor__lesson__plan_init", {
+			mermaid: "graph TD\n  slope[Local slope] --> chain[Chain rule]",
+			rationale,
+		});
+	const session = await sessionAnswering([
+		callAnswer("codemode", {
+			code: 'return await tools.doug__tutor__lesson__probe_done({ holds: "slopes", ranOut: "chains" })',
+		}),
+		plan("From slopes."),
+		"Planned.",
+		plan("Narrower."),
+		"Replanned.",
+		"Teaching.",
+	]);
+	const lesson = await asServer(async (ctx) => {
+		const things = await ctx.get(Things, {});
+		const by = { kind: "person", person: owner.person } as const;
+		return (await makeThing(things, LessonKind, { workspace: session, name: "Backprop", input: {}, by }, ctx)).thing;
+	});
+	const answerCard = async (answer: { start: boolean; note?: string }) => {
+		const request = await asked();
+		await as(owner, async (ctx) => (await ctx.get(Request, { request })).answer!({ answer }, ctx));
+	};
+
+	await send(session, "Planned.");
+	await answerCard({ start: false, note: "Skip the basics." });
+	const replanned = await answerIn(session, "Replanned.");
+	const changes = replanned.entries.find((entry) => entry.kind === PlanReviewEntry.kind)?.data as
+		| PlanReviewOutcome
+		| undefined;
+	assert.deepEqual(changes, { outcome: "changes", note: "Skip the basics.", known: [], notNeeded: [] });
+	assert.equal((await as(owner, (ctx) => lessonOf(session, lesson, ctx))).phase, "planning");
+
+	await answerCard({ start: true });
+	await answerIn(session, "Teaching.");
+	const state = await as(owner, (ctx) => lessonOf(session, lesson, ctx));
+	assert.equal(state.phase, "teaching");
+	assert.equal(state.plan?.rationale, "Narrower.");
 });
 
 /** A session right below Pi whose model answers `script` in turn. */

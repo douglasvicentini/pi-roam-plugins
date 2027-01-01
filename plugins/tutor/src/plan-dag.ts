@@ -14,6 +14,7 @@ export interface PlanDag {
 	readonly mermaid: string;
 	readonly nodes: readonly PlanNode[];
 	readonly edges: readonly PlanEdge[];
+	readonly rationale?: string;
 }
 
 export interface PlanVisit {
@@ -22,7 +23,7 @@ export interface PlanVisit {
 	readonly role: "predict" | "check";
 }
 
-export type PlanNodeStatus = "visited" | "current" | "upcoming";
+export type PlanNodeStatus = "visited" | "current" | "known" | "not_needed" | "upcoming";
 
 export interface DerivedPlanNode extends PlanNode {
 	readonly status: PlanNodeStatus;
@@ -327,13 +328,15 @@ export function parseMermaidPlan(raw: string): ParsePlanResult {
 }
 
 /**
- * Derives topological layout depths and live visited/current/upcoming statuses
- * purely from the plan structure and tagged check visits.
+ * Derives the teaching (topological) order and live statuses purely from the plan structure, tagged check visits and
+ * the learner's known marks. Precedence: current, visited, known, not needed, upcoming. A node is not needed when every
+ * path from it to a goal passes a known node.
  */
 export function derivePlanView(
 	plan: PlanDag,
 	visits: readonly PlanVisit[],
 	activeCheckNodeId?: string,
+	known: readonly string[] = [],
 ): readonly DerivedPlanNode[] {
 	const parents = new Map<string, string[]>();
 	const children = new Map<string, string[]>();
@@ -393,12 +396,29 @@ export function derivePlanView(
 	const currentId =
 		activeCheckNodeId !== undefined && nodeById.has(activeCheckNodeId) ? activeCheckNodeId : lastVisitedId;
 
+	// Walk back from the goals, stopping at known nodes: whatever the walk never reaches only feeds what is held.
+	const knownSet = new Set(known);
+	const needed = new Set<string>();
+	const walk = plan.nodes.filter((n) => (children.get(n.id) ?? []).length === 0).map((n) => n.id);
+	for (const id of walk) needed.add(id);
+	while (walk.length > 0) {
+		const id = walk.pop();
+		if (id === undefined || knownSet.has(id)) continue;
+		for (const parent of parents.get(id) ?? []) {
+			if (needed.has(parent)) continue;
+			needed.add(parent);
+			walk.push(parent);
+		}
+	}
+
 	return ordered.map((node) => {
 		const p = parents.get(node.id) ?? [];
 		const c = children.get(node.id) ?? [];
 		let status: PlanNodeStatus = "upcoming";
 		if (node.id === currentId) status = "current";
 		else if (visitedSet.has(node.id)) status = "visited";
+		else if (knownSet.has(node.id)) status = "known";
+		else if (!needed.has(node.id)) status = "not_needed";
 
 		return {
 			id: node.id,

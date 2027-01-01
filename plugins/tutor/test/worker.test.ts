@@ -16,6 +16,7 @@ function baseState(overrides: Partial<LessonState> = {}): LessonState {
 		phase: "probing",
 		mechanic: "mc",
 		goal: "Derive backpropagation",
+		known: [],
 		visits: [],
 		checks: [],
 		...overrides,
@@ -41,7 +42,7 @@ describe("phaseToolsFor", () => {
 		]);
 	});
 
-	it("exposes only plan_init before plan exists, then adds quiz/explain once plan is saved", () => {
+	it("keeps teaching tools out of Planning, plan or not: they wait for the plan card's Start", () => {
 		const beforePlan = phaseToolsFor(LESSON_ID, baseState({ phase: "planning", mechanic: "mc" })).map((t) => t.name);
 		assert.deepEqual(beforePlan, ["doug__tutor__lesson__plan_init", "doug__tutor__lesson__set_goal"]);
 
@@ -60,11 +61,7 @@ describe("phaseToolsFor", () => {
 				},
 			}),
 		).map((t) => t.name);
-		assert.deepEqual(afterPlan, [
-			"doug__tutor__lesson__plan_init",
-			"doug__tutor__lesson__set_goal",
-			"doug__tutor__lesson__quiz",
-		]);
+		assert.deepEqual(afterPlan, beforePlan);
 	});
 
 	it("switches quiz <-> explain in teaching based on mechanic", () => {

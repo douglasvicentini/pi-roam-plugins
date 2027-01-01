@@ -1,4 +1,4 @@
-// Tutor web facet: inline CheckCard request form, GradedCheckCard transcript entry,
+// Tutor web facet: inline CheckCard and PlanReviewCard request forms, their transcript entries,
 // Tutor Plan side pane + Lesson Thing view, clean tool cards (never leaking hidden answer keys),
 // command palette shortcut, and Workstream tool switches.
 
@@ -12,7 +12,16 @@ import {
 	sidePart,
 	toolCard,
 } from "@earendil-works/pi-roam/v1/web/transcript";
-import { CheckRequest, CheckResultEntry, LessonKind, LessonView, TOOL_SWITCHES, TutorToolsKind } from "./contract.ts";
+import {
+	CheckRequest,
+	CheckResultEntry,
+	LessonKind,
+	LessonView,
+	PlanReviewEntry,
+	PlanReviewRequest,
+	TOOL_SWITCHES,
+	TutorToolsKind,
+} from "./contract.ts";
 import { messages } from "./messages.ts";
 import { tutorPlugin } from "./plugin.ts";
 import { CheckCard } from "./src/ui/check-card.tsx";
@@ -26,11 +35,14 @@ import {
 	TutorPane,
 	TutorSidePane,
 } from "./src/ui/plan-pane.tsx";
+import { PlanReviewCard, PlanReviewResult } from "./src/ui/plan-review-card.tsx";
 
 export default defineFacet((_host, self) => {
 	command(self, OpenTutorCommand);
 	requestForm(self, CheckRequest, CheckCard, { icon: MenuBookIcon, keepDraft: true });
 	entryRenderer(self, CheckResultEntry, GradedCheckCard);
+	requestForm(self, PlanReviewRequest, PlanReviewCard, { icon: MenuBookIcon, keepDraft: true });
+	entryRenderer(self, PlanReviewEntry, PlanReviewResult);
 
 	thingPage(self, LessonKind, {
 		title: messages.message("kindTitle"),

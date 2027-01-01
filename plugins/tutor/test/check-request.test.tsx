@@ -6,10 +6,12 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { RequestId } from "@earendil-works/pi-roam/v1";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
+import type { Hold } from "@earendil-works/pi-roam/v1/web";
 import { RequestSheet, useRequest } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
-import type { LessonId } from "../contract.ts";
-import { askedCheck } from "./check-request.node.ts";
+import type { LessonId, LessonKind } from "../contract.ts";
+import { type LESSON_READ, LessonHoldView } from "../src/ui/plan-pane.tsx";
+import { askedCheck, askedPlanReview } from "./check-request.node.ts";
 
 const QUESTION = "What happens to the upstream gradient when the local derivative is zero?";
 
@@ -40,6 +42,44 @@ it("keeps a teaching check's question out of its card until the learner opens it
 		return open;
 	});
 	assert.match(card.textContent ?? "", /upstream gradient/);
+});
+
+it("shows the plan card's own form under the map while the card is open", async () => {
+	const page = await componentPage({ as: "participant" });
+	const lessonId = "01900000-0000-7000-8000-000000000021" as LessonId;
+	const { session, request } = await askedPlanReview(page.person, page.team, { lessonId, reviewId: "plan_pane" });
+	const hold = {
+		kind: "ready",
+		held: {
+			thing: lessonId,
+			workspace: session,
+			data: {
+				name: "Backpropagation",
+				lesson: {
+					phase: "planning",
+					mechanic: "mc",
+					goal: "",
+					plan: {
+						mermaid: "graph TD\n  a[A] --> b[B]",
+						nodes: [
+							{ id: "a", label: "A" },
+							{ id: "b", label: "B" },
+						],
+						edges: [{ from: "a", to: "b" }],
+					},
+					known: [],
+					planReview: { reviewId: "plan_pane", createdAt: 0, request },
+					visits: [],
+					checks: [],
+				},
+			},
+			can: {},
+		},
+	} as unknown as Hold<(typeof LessonKind)["contract"], typeof LESSON_READ>;
+
+	page.render(<LessonHoldView hold={hold} />);
+	await waitFor(() => assert.ok(document.querySelector('[data-tutor-pane="planning"] [data-tutor-plan-card]')));
+	assert.ok(await page.screen.findByRole("button", { name: "Start lesson" }));
 });
 
 function CheckSheet({ request }: { readonly request: RequestId }) {
