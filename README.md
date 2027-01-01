@@ -12,6 +12,8 @@ plugin in this repository automatically.
 
 - [Markdown](plugins/markdown/README.md) (`doug.markdown`): Markdown documents you and agents write together, in a
   live preview, with comment threads and a history of who changed what.
+- [Tutor](plugins/tutor/README.md) (`doug.tutor`): guided lessons in a session: it probes what you already understand,
+  maps the shortest path to your goal, and teaches one step at a time with graded checks.
 
 ## Install
 
