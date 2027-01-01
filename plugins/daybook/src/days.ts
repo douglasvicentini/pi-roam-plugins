@@ -12,6 +12,7 @@ import {
 	EpochMs,
 	epochNow,
 	eq,
+	evolveTable,
 	type FacetHost,
 	gte,
 	int,
@@ -43,6 +44,7 @@ import {
 	Draft,
 	GOALS_MAX,
 	Goal,
+	GoalState,
 	Harvest,
 	isNebulaDue,
 	isStale,
@@ -52,6 +54,8 @@ import {
 	Learning,
 	NewGoal,
 	Result,
+	Source,
+	Target,
 } from "../contract.ts";
 import { daybookPlugin } from "../plugin.ts";
 import { dateAt } from "./dates.ts";
@@ -63,19 +67,50 @@ const Columns = { person: PersonId, date: str() };
 const Id = str({ min: 1, max: 100 });
 const Text = str({ min: 1, max: 1000 });
 
-const Rows = daybookPlugin.table("day", {
+// Version 1's goals and harvests, as stores keep them: version 2 only adds optional fields (a goal's `addedAt`, a
+// harvest's `unread`, a result's `sending`), so its cells read as they are.
+const GoalV1 = obj({
+	id: Id,
+	text: Text,
+	why: str({ max: 1000 }),
+	source: union([Source, nul()]),
+	state: GoalState,
+});
+const ResultV1 = obj({
+	id: Id,
+	text: Text,
+	target: Target,
+	outcome: oneOf("kept", "waiting", "sent", "failed"),
+	detail: str({ max: 1000 }),
+});
+const HarvestV1 = union([
+	obj({ kind: oneOf("harvesting"), at: EpochMs }),
+	obj({ kind: oneOf("ready"), at: EpochMs, title: str({ max: 200 }), items: arr(Learning, { max: 30 }) }),
+	obj({ kind: oneOf("failed"), at: EpochMs, error: Text }),
+	obj({ kind: oneOf("kept"), at: EpochMs, results: arr(ResultV1, { max: 30 }) }),
+]);
+
+const RowsV1 = daybookPlugin.table("day", {
 	version: 1,
 	columns: {
 		...Columns,
-		goals: json(arr(Goal), { version: 1 }),
+		goals: json(arr(GoalV1), { version: 1 }),
 		journal: json(arr(JournalLine), { version: 1 }),
 		draft: json(union([Draft, nul()]), { version: 1 }),
-		harvest: json(union([Harvest, nul()]), { version: 1 }),
+		harvest: json(union([HarvestV1, nul()]), { version: 1 }),
 		title: str(),
 		closedAt: opt(EpochMs),
 	},
 	key: ["person", "date"],
 });
+
+/** Version 2: goals, harvests and their results take optional fields; a stored cell reads unchanged. */
+const Rows = evolveTable(RowsV1, (t) =>
+	t
+		// Cast: a version 1 cell is a version 2 one, as Chord checks once against the new schema.
+		.json("goals", json(arr(Goal), { version: 2, migrate: (old) => old as Goal[] }))
+		.json("harvest", json(union([Harvest, nul()]), { version: 2, migrate: (old) => old as Harvest | null })),
+);
 
 const DayStore = daybookPlugin.local("day-store", {
 	version: 1,
